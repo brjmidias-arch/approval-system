@@ -129,7 +129,7 @@ function computeStageKey(i: StageInput): string {
  *   INTERNAL_REVIEW          → "Revisão Interna"               | prazo = hoje
  *   CLIENT_REVIEW            → "Aprovação Cliente"             | prazo = hoje
  *   APPROVED                 → "Pronto para programar"         | prazo = amanhã
- *   SCHEDULED / PUBLISHED    → "Concluído"                     | data_postagem = data agendada
+ *   SCHEDULED / PUBLISHED    → "Concluído"                     | data_postagem = previsao_postagem = data agendada
  *   DRAFT / INTERNAL_DONE    → não mexe (fica com o time do roteirização)
  */
 export async function syncRoteiroStatus(contentItemId: string): Promise<void> {
@@ -174,6 +174,7 @@ export async function syncRoteiroStatus(contentItemId: string): Promise<void> {
       script_tarefa?: string;
       prazo_roteiro?: string | null;
       data_postagem?: string | null;
+      previsao_postagem?: string | null;
       comentarios?: string | null;
       link_drive?: string;
       legenda?: string;
@@ -224,6 +225,8 @@ export async function syncRoteiroStatus(contentItemId: string): Promise<void> {
       // data_postagem = data agendada de fato (agendadoDate); se não houver, a previsão.
       const dataFinal = item.agendadoDate ?? item.scheduledDate;
       if (dataFinal) fields.data_postagem = dataFinal.toISOString().slice(0, 10);
+      // Previsão passa a ser a data em que o post foi de fato agendado.
+      if (item.agendadoDate) fields.previsao_postagem = item.agendadoDate.toISOString().slice(0, 10);
     }
 
     // Fora de ajuste: limpa a descrição (só mexe se estamos sincronizando esta fase).

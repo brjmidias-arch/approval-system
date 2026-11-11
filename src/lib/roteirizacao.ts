@@ -88,6 +88,7 @@ export async function updateRoteiroScript(
     script_tarefa?: string;
     prazo_roteiro?: string | null;
     data_postagem?: string | null;
+    previsao_postagem?: string | null;
     comentarios?: string | null;
     link_drive?: string;
     legenda?: string;
