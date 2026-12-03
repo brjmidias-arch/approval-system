@@ -33,3 +33,23 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
+
+/* BRJ OS */
+@keyframes orbit-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@layer components {
+.os-input {
+  @apply w-full rounded-lg border border-white/10 bg-[#0f0f0f] px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-violet-400/60 focus:outline-none;
+}
+.os-btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-violet-500 px-3 py-2 text-sm font-medium text-white hover:bg-violet-400 disabled:opacity-50;
+}
+.os-btn-ghost {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5 hover:text-white disabled:opacity-50;
+}
+.os-label {
+  @apply block text-xs text-zinc-400 mb-1;
+}
+}
