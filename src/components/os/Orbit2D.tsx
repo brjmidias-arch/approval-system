@@ -36,7 +36,7 @@ const RING: Record<string, { r: number; label: string }> = {
   PAUSADO: { r: 345, label: "Pausados" },
 };
 
-export default function Orbit({ clients }: { clients: OrbitClient[] }) {
+export default function Orbit2D({ clients }: { clients: OrbitClient[] }) {
   const router = useRouter();
   const [hover, setHover] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);

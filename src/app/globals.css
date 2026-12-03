@@ -53,3 +53,19 @@ body {
   @apply block text-xs text-zinc-400 mb-1;
 }
 }
+
+.orbit3d-label {
+  font-size: 11px;
+  line-height: 1;
+  color: #e4e4e7;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  transition: opacity 0.2s;
+}
+.orbit3d-sun {
+  font-size: 13px;
+  color: #ede9fe;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-shadow: 0 0 12px rgba(139, 92, 246, 0.9);
+}

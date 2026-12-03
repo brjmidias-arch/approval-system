@@ -3,7 +3,7 @@ import { clientCards } from "@/lib/os/insights";
 import { brl, num } from "@/lib/os/format";
 import { SERVICES } from "@/lib/os/constants";
 import { Card, Delta, HealthBadge, PageHeader, Table } from "@/components/os/ui";
-import Orbit from "@/components/os/Orbit";
+import Orbit3D from "@/components/os/Orbit3D";
 
 export default async function OrbitaPage() {
   const cards = await clientCards();
@@ -20,18 +20,19 @@ export default async function OrbitaPage() {
     spend7: c.ads7 ? c.ads7.spend : null,
     results7: c.ads7 ? c.ads7.results : null,
     openTasks: c.openTasks,
+    color: c.color,
   }));
 
   return (
     <>
       <PageHeader
         title="Órbita de clientes"
-        subtitle="Todos os clientes girando em volta da BRJ: anel = momento do cliente, cor = saúde, tamanho = mensalidade, satélites = serviços."
+        subtitle="O sistema solar da BRJ: cada cliente é um planeta girando em volta da agência, as luas são os serviços e o halo mostra a saúde."
         actions={<Link href="/clientes/novo" className="os-btn">+ Cliente novo</Link>}
       />
-      <div className="grid gap-4 2xl:grid-cols-[1fr_520px]">
+      <div className="grid gap-4">
         <Card>
-          <Orbit clients={orbit} />
+          <Orbit3D clients={orbit} />
         </Card>
         <Card title="Resultados da semana por cliente">
           <Table head={["Cliente", "Saúde", "Anúncios 7d", "Result.", "Custo/result.", "vs sem. ant."]}>

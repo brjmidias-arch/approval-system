@@ -8,7 +8,7 @@ Construído dentro do Sistema de Aprovação (mesmo app, mesmo banco). Tudo que 
 | Rota | O que tem |
 |---|---|
 | `/painel` | Visão do dia: clientes em atenção, carga da equipe, atrasadas, comercial e financeiro do mês, saldo PIX |
-| `/orbita` | Órbita dos clientes (anel = momento, cor = saúde, tamanho = mensalidade, satélites = serviços) + resultados da semana |
+| `/orbita` | Sistema solar 3D dos clientes (WebGL): BRJ no centro, cada cliente é um planeta (tamanho = mensalidade, halo = saúde, luas = serviços, anel = onboarding), câmera livre, clique abre o cliente; cai para a versão 2D se o navegador não tiver WebGL |
 | `/clientes` · `/clientes/novo` · `/clientes/[id]` | Ficha do cliente: visão geral, **linha do tempo** (passado + próximos 30 dias), tarefas, resultados (Meta Ads, CQC, Windsor, metas), financeiro, configurações. Cliente novo gera onboarding automático |
 | `/esteira` | Esteira de produção (substitui o Asana): quadro, lista e por pessoa, subtarefas, comentários, links, timer, prioridade |
 | `/equipe` | Carga dos próximos 7 dias x capacidade, atrasadas, metas por tipo, entregas do mês por semana |
