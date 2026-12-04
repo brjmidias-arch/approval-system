@@ -13,6 +13,8 @@ import { Badge, Card, Delta, Empty, PageHeader, Progress, Stat, Table, Tabs } fr
 import { AreaChart } from "@/components/os/charts";
 import TaskBoard from "@/components/os/TaskBoard";
 import { ClassBadge, HealthDims } from "@/components/os/HealthDims";
+import InstagramLink from "@/components/os/InstagramLink";
+import { allResults, instagramSeries, topPosts } from "@/lib/os/results";
 import { CheckinButton, CsOnboardingForm, PlanCheck, type CheckinDTO } from "@/components/os/CsForms";
 import type { PlanItem } from "@/app/(os)/pantActions";
 import { CHECKIN_QUESTIONS, CHURN_LABEL, HEALTH_CLASS, HEALTH_DIMS, WEEKDAYS } from "@/lib/os/pant";
@@ -69,6 +71,7 @@ export default async function ClientePage({ params, searchParams }: { params: { 
       {tab === "visao" && <Visao clientId={client.id} card={card} client={client} isAdmin={isAdmin} />}
       {tab === "timeline" && <Timeline clientId={client.id} />}
       {tab === "tarefas" && <Tarefas clientId={client.id} />}
+      {tab === "resultados" && <InstagramBlock clientId={client.id} instagram={client.instagram} igUserId={client.igUserId} />}
       {tab === "resultados" && <Resultados clientId={client.id} accountIds={client.adAccounts.map((a) => a.id)} datasets={client.adAccounts.filter((a) => a.datasetId).map((a) => a.datasetId!)} goals={client.goals} />}
       {tab === "cs" && <Sucesso clientId={client.id} name={client.name} card={card} />}
       {tab === "financeiro" && isAdmin && <Financeiro clientId={client.id} services={client.services} />}
@@ -302,7 +305,7 @@ async function Resultados({ clientId, accountIds, datasets, goals }: { clientId:
     metric === "LEADS" ? m.leads : metric === "CONVERSAS" ? m.conversas : metric === "CPL" ? m.cpr : metric === "ROAS" ? (m.spend ? m.revenue / m.spend : null) : null;
 
   if (!accountIds.length && !datasets.length && !tools.length && !goals.length)
-    return <Empty>Nenhuma fonte de dados conectada. Vincule a conta de anúncio, o conjunto de dados do CQC ou as ferramentas do Windsor em Configurações.</Empty>;
+    return <div className="mt-4"><Empty>Nenhuma conta de anúncio, CQC ou ferramenta do Windsor conectada. Vincule em Anúncios e CQC ou em Configurações.</Empty></div>;
 
   return (
     <div className="space-y-4">
@@ -524,6 +527,67 @@ async function Sucesso({ clientId, name, card }: { clientId: string; name: strin
           }}
         />
       </Card>
+    </div>
+  );
+}
+
+async function InstagramBlock({ clientId, instagram, igUserId }: { clientId: string; instagram: string | null; igUserId: string | null }) {
+  const [{ clients }, series, posts] = await Promise.all([allResults(30), instagramSeries(clientId, 30), topPosts(30, clientId, 18)]);
+  const r = clients.find((c) => c.id === clientId);
+  const so = r?.social;
+  const label = (d: string) => d.slice(8, 10) + "/" + d.slice(5, 7);
+  if (!so && !posts.length)
+    return (
+      <Card title="Instagram" className="mb-4">
+        <p className="text-sm text-zinc-400">
+          {instagram ? `Ainda sem dados de ${instagram}. ` : "Informe o @ do cliente. "}
+          {igUserId ? "Conta ligada: os números aparecem na próxima atualização." : "O sistema liga a conta sozinho quando a página e o Instagram estão atribuídos ao usuário do sistema da BRJ na Meta."}
+        </p>
+        <div className="mt-2 flex items-center gap-2 text-sm"><span className="text-zinc-300">{instagram ?? "sem @"}</span><InstagramLink clientId={clientId} instagram={instagram} igUserId={igUserId} /></div>
+      </Card>
+    );
+  return (
+    <div className="mb-6 space-y-4">
+      <div className="flex items-center gap-2 text-sm text-zinc-300">
+        <span className="font-medium text-white">Instagram</span> {instagram} <InstagramLink clientId={clientId} instagram={instagram} igUserId={igUserId} />
+        <span className="text-xs text-zinc-500">· últimos 30 dias</span>
+      </div>
+      {so && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          <Stat label="Seguidores" value={so.followers != null ? num(so.followers) : "—"} hint={so.followersGain != null ? `${so.followersGain >= 0 ? "+" : ""}${num(so.followersGain)} no período` : undefined} tone={(so.followersGain ?? 0) < 0 ? "bad" : undefined} />
+          <Stat label="Alcance" value={num(so.reach)} hint={<Delta cur={so.reach} prev={r?.socialPrev?.reach ?? null} />} />
+          <Stat label="Interações" value={num(so.interactions)} hint={<Delta cur={so.interactions} prev={r?.socialPrev?.interactions ?? null} />} />
+          <Stat label="Engajamento" value={pct(so.engagementRate, 1)} hint="interações ÷ alcance" />
+          <Stat label="Posts" value={so.posts} hint={`${so.reels} reels`} />
+          <Stat label="Visitas ao perfil" value={num(so.profileViews)} hint={`${num(so.websiteClicks)} cliques no link`} />
+        </div>
+      )}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Seguidores">
+          <AreaChart points={series.followers.map((x) => ({ label: label(x.date), value: x.value }))} color="#f472b6" format={(n) => num(n)} />
+        </Card>
+        <Card title="Alcance por dia">
+          <AreaChart points={series.reach.map((x) => ({ label: label(x.date), value: x.value }))} color="#38bdf8" format={(n) => num(n)} />
+        </Card>
+      </div>
+      {posts.length > 0 && (
+        <Card title="Posts do período (por alcance)">
+          <div className="grid grid-cols-3 gap-2 md:grid-cols-6">
+            {posts.map((p) => (
+              <a key={p.id} href={p.permalink ?? "#"} target="_blank" className="overflow-hidden rounded-lg border border-white/10 hover:border-white/30">
+                <div className="aspect-[4/5] bg-white/5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {p.thumbnailUrl && <img src={p.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" />}
+                </div>
+                <div className="p-1.5 text-[11px] text-zinc-400">
+                  <div>{fmtDate(p.postedAt)} · {p.type === "REELS" ? "Reels" : p.type === "CAROUSEL" ? "Carrossel" : "Post"}</div>
+                  <div className="flex flex-wrap gap-x-1.5">{p.reach != null && <span>👁 {num(p.reach)}</span>}<span>♥ {num(p.likes)}</span><span>💬 {num(p.comments)}</span>{p.saved != null && <span>🔖 {num(p.saved)}</span>}</div>
+                </div>
+              </a>
+            ))}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

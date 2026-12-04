@@ -52,6 +52,8 @@ model Client {
   segment           String?
   city              String?
   instagram         String?
+  // conta profissional do Instagram (id da Graph API), descoberta pelo sync ou informada à mão
+  igUserId          String?
   site              String?
   color             String?
   // SOCIAL_MEDIA | TRAFEGO | GMN | LANDING_PAGE | CQC | SOFIA | AGENTE_META | POSICIONAMENTO | CAPTACAO
@@ -79,6 +81,7 @@ model Client {
   plan15            Json?
   onboardingRecord  Json?
   periods           EditorialPeriod[]
+  socialPosts       SocialPost[]
   scripts           Script[]
   checkins          ClientCheckin[]
   events            ClientEvent[]
@@ -647,4 +650,28 @@ model Payable {
   createdAt   DateTime  @default(now())
 
   @@index([status, dueDate])
+}
+
+/// Posts das redes dos clientes (Instagram) com as métricas mais recentes.
+model SocialPost {
+  id           String   @id // id da mídia na plataforma
+  clientId     String
+  client       Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  platform     String   @default("INSTAGRAM")
+  accountId    String
+  type         String // REELS | FEED | CAROUSEL | STORY
+  caption      String?  @db.Text
+  permalink    String?
+  thumbnailUrl String?  @db.Text
+  postedAt     DateTime
+  likes        Int      @default(0)
+  comments     Int      @default(0)
+  reach        Int?
+  saved        Int?
+  shares       Int?
+  views        Int?
+  interactions Int?
+  updatedAt    DateTime @updatedAt
+
+  @@index([clientId, postedAt])
 }

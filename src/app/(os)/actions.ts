@@ -680,10 +680,10 @@ export async function addAdAccount(id: string, name: string) {
   });
 }
 
-export async function syncNow(days = 7) {
+export async function syncNow(days = 7, onlyMetrics = false) {
   return wrap(async () => {
     await actionUser();
-    const r = await runSync("MANUAL", { days });
+    const r = await runSync("MANUAL", { days: onlyMetrics ? 2 : days, onlyMetrics });
     return r.status;
   });
 }
@@ -748,4 +748,15 @@ function toDTO(t: {
     links: Array.isArray(t.links) ? (t.links as { label: string; url: string }[]) : [],
     subtaskTotal: 0, subtaskDone: 0, commentCount: 0,
   };
+}
+
+/** Liga o cliente à conta do Instagram (@ ou id numérico da Graph API). */
+export async function setClientInstagram(clientId: string, input: { instagram?: string | null; igUserId?: string | null }) {
+  return wrap(async () => {
+    await actionUser();
+    const data: Prisma.ClientUpdateInput = {};
+    if (input.instagram !== undefined) data.instagram = input.instagram ? "@" + input.instagram.trim().replace(/^@/, "").replace(/\/+$/, "").split("/").pop() : null;
+    if (input.igUserId !== undefined) data.igUserId = input.igUserId?.trim() || null;
+    await prisma.client.update({ where: { id: clientId }, data });
+  });
 }

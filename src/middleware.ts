@@ -33,6 +33,7 @@ export const config = {
     "/config/:path*",
     "/roteirizacao/:path*",
     "/cs/:path*",
+    "/resultados/:path*",
     "/api/os/:path*",
   ],
 };

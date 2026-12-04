@@ -98,7 +98,7 @@ export async function toolMetrics(clientId: string, days = 30) {
   const from = addDays(to, -(days - 1));
   const rows = await prisma.metric.groupBy({
     by: ["source", "metric"],
-    where: { clientId, source: { notIn: ["META_ADS", "CQC"] }, date: { gte: from, lte: to } },
+    where: { clientId, source: { notIn: ["META_ADS", "CQC", "INSTAGRAM"] }, date: { gte: from, lte: to } },
     _sum: { value: true },
     _max: { value: true },
   });

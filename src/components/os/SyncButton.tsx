@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { syncNow } from "@/app/(os)/actions";
 
-export default function SyncButton({ last }: { last: string | null }) {
+export default function SyncButton({ last, metricsOnly = false }: { last: string | null; metricsOnly?: boolean }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const router = useRouter();
@@ -16,7 +16,7 @@ export default function SyncButton({ last }: { last: string | null }) {
         disabled={pending}
         onClick={() =>
           start(async () => {
-            const r = await syncNow();
+            const r = await syncNow(7, metricsOnly);
             setMsg(r.ok ? `Atualização: ${r.data}` : r.error);
             router.refresh();
           })

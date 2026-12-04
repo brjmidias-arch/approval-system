@@ -7,8 +7,12 @@ import { lastSync } from "@/lib/os/data";
 import { pixBalances } from "@/lib/os/sync";
 import { addDays, brl, dayUTC, hours, num, pct, relDays, startOfMonthUTC, todayKey } from "@/lib/os/format";
 import { CHANNELS, TASK_TYPES } from "@/lib/os/constants";
-import { Avatar, Badge, Card, Empty, HealthBadge, PageHeader, Progress, Stat } from "@/components/os/ui";
+import { Avatar, Badge, Card, Empty, PageHeader, Progress, Stat } from "@/components/os/ui";
 import SyncButton from "@/components/os/SyncButton";
+import { ClassBadge } from "@/components/os/HealthDims";
+import { CheckinButton } from "@/components/os/CsForms";
+import { CHURN_LABEL, WEEKDAYS } from "@/lib/os/pant";
+import { allResults } from "@/lib/os/results";
 
 export default async function Painel() {
   const user = await requireUser();
@@ -16,7 +20,8 @@ export default async function Painel() {
   const monthStart = startOfMonthUTC();
   const isAdmin = user.role === "ADMIN";
 
-  const [cards, load, urgent, leadsMonth, fin, sync, pix] = await Promise.all([
+  const monday = addDays(today, -((today.getUTCDay() + 6) % 7));
+  const [cards, load, urgent, leadsMonth, fin, sync, pix, checkinCfg, weekCheckins] = await Promise.all([
     clientCards(),
     teamLoad(),
     prisma.task.findMany({
@@ -34,15 +39,35 @@ export default async function Painel() {
     isAdmin ? financeSummary() : Promise.resolve(null),
     lastSync(),
     pixBalances(),
+    prisma.client.findMany({ where: { status: "ATIVO" }, select: { id: true, checkinWeekday: true } }),
+    prisma.clientCheckin.findMany({ where: { weekOf: monday }, select: { clientId: true } }),
   ]);
+  const { clients: res } = await allResults(7);
+  const soc = res.filter((c) => c.social);
+  const igReach = soc.reduce((a, c) => a + c.social!.reach, 0);
+  const igGain = soc.reduce((a, c) => a + (c.social!.followersGain ?? 0), 0);
+  const igPosts = soc.reduce((a, c) => a + c.social!.posts, 0);
+  const resAds = res.filter((c) => c.ads);
+  const resSpend = resAds.reduce((a, c) => a + c.ads!.spend, 0);
+  const resResults = resAds.reduce((a, c) => a + c.ads!.results, 0);
+  const stale = soc.filter((c) => c.social!.lastPost && Date.now() - c.social!.lastPost.getTime() > 5 * 86400000);
 
   const active = cards.filter((c) => c.status === "ATIVO");
   const onboarding = cards.filter((c) => c.status === "ONBOARDING");
-  const attention = cards.filter((c) => c.health.level !== "ok").sort((a, b) => a.health.score - b.health.score);
+  const RANK = { VERMELHO: 0, AMARELO: 1, VERDE: 2 } as const;
+  const attention = cards.filter((c) => c.health.cls !== "VERDE").sort((a, b) => RANK[a.health.cls] - RANK[b.health.cls] || a.health.score - b.health.score);
+  const red = cards.filter((c) => c.health.cls === "VERMELHO");
+  const yellow = cards.filter((c) => c.health.cls === "AMARELO");
+  const green = cards.filter((c) => c.health.cls === "VERDE");
+  const doneCheckin = new Set(weekCheckins.map((k) => k.clientId));
+  const wd = today.getUTCDay();
+  const checkinsToday = checkinCfg
+    .filter((c) => !doneCheckin.has(c.id) && (c.checkinWeekday === wd || (wd >= 1 && wd <= 5 && c.checkinWeekday < wd)))
+    .map((c) => ({ ...c, card: cards.find((x) => x.id === c.id) }))
+    .filter((c) => c.card)
+    .sort((a, b) => a.checkinWeekday - b.checkinWeekday);
   const overdueAll = load.reduce((s, m) => s + m.overdue, 0);
-  const spend7 = cards.reduce((s, c) => s + (c.ads7?.spend ?? 0), 0);
-  const results7 = cards.reduce((s, c) => s + (c.ads7?.results ?? 0), 0);
-  const meetings = leadsMonth.filter((l) => ["REUNIAO_AGENDADA", "REUNIAO_FEITA", "PROPOSTA", "GANHO"].includes(l.stage)).length;
+  const meetings = leadsMonth.filter((l) => ["REUNIAO_AGENDADA", "CONFIRMADO", "REUNIAO_FEITA", "PROPOSTA", "GANHO"].includes(l.stage)).length;
   const won = leadsMonth.filter((l) => l.stage === "GANHO");
   const byChannel = Object.entries(
     leadsMonth.reduce<Record<string, number>>((acc, l) => ((acc[l.channel] = (acc[l.channel] ?? 0) + 1), acc), {})
@@ -65,9 +90,9 @@ export default async function Painel() {
           <Stat label="Tarefas abertas" value={load.reduce((s, m) => s + m.open, 0)} />
         )}
         <Stat label="Tarefas atrasadas" value={overdueAll} tone={overdueAll > 0 ? "bad" : "good"} hint="em toda a equipe" />
-        <Stat label="Clientes em atenção" value={attention.length} tone={attention.some((a) => a.health.level === "risco") ? "bad" : attention.length ? "warn" : "good"} />
+        <Stat label="Saúde da carteira" value={`${green.length} · ${yellow.length} · ${red.length}`} hint="verdes · amarelos · vermelhos" tone={red.length ? "bad" : yellow.length ? "warn" : "good"} />
         <Stat label="Leads no mês" value={leadsMonth.length} hint={`${meetings} reuniões · ${won.length} ganhos`} />
-        <Stat label="Anúncios (clientes, 7d)" value={brl(spend7, { compact: true })} hint={`${num(results7)} resultados`} />
+        <Stat label="Anúncios (clientes, 7d)" value={brl(resSpend, { compact: true })} hint={`${num(resResults)} resultados`} />
       </div>
 
       {lowPix.length > 0 && (
@@ -78,20 +103,47 @@ export default async function Painel() {
       )}
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <Card title="Clientes que pedem atenção" href="/orbita" className="xl:col-span-2">
+        <Card title="Sucesso do cliente: quem pede atenção" href="/cs" className="xl:col-span-2">
+          {red.length > 0 && (
+            <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {red.length} cliente(s) vermelho(s): intervenção em 24 a 48h ({red.map((c) => c.name).join(", ")})
+            </div>
+          )}
           {attention.length === 0 ? (
-            <Empty>Todos os clientes estão saudáveis.</Empty>
+            <Empty>Todos os clientes estão verdes.</Empty>
           ) : (
             <ul className="divide-y divide-white/5">
               {attention.slice(0, 8).map((c) => (
                 <li key={c.id} className="flex items-start justify-between gap-3 py-2.5">
                   <div className="min-w-0">
-                    <Link href={`/clientes/${c.id}`} className="font-medium text-white hover:underline">
+                    <Link href={`/clientes/${c.id}?tab=cs`} className="font-medium text-white hover:underline">
                       {c.name}
                     </Link>
-                    <div className="text-xs text-zinc-400 mt-0.5">{c.health.flags.map((f) => f.text).join(" · ")}</div>
+                    {c.health.churnSignals.length > 0 && (
+                      <span className="ml-2 text-[11px] text-red-300">⚠ {c.health.churnSignals.map((x) => CHURN_LABEL[x] ?? x).join(", ")}</span>
+                    )}
+                    <div className="text-xs text-zinc-400 mt-0.5">{c.health.flags.filter((f) => !f.text.startsWith("Sinal de churn")).map((f) => f.text).join(" · ")}</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">→ {c.health.action}</div>
                   </div>
-                  <HealthBadge score={c.health.score} level={c.health.level} />
+                  <ClassBadge cls={c.health.cls} score={c.health.score} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title={`Check-ins para fazer (${checkinsToday.length})`} href="/cs?tab=checkins">
+          {checkinsToday.length === 0 ? (
+            <Empty>Check-ins da semana em dia.</Empty>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {checkinsToday.slice(0, 8).map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate">
+                    <Link href={`/clientes/${c.id}?tab=cs`} className="text-zinc-200 hover:underline">{c.card!.name}</Link>
+                    <span className={`ml-1.5 text-[11px] ${c.checkinWeekday < wd ? "text-red-300" : "text-zinc-500"}`}>{c.checkinWeekday < wd ? `atrasado (${WEEKDAYS[c.checkinWeekday]})` : "hoje"}</span>
+                  </span>
+                  <CheckinButton clientId={c.id} clientName={c.card!.name} label="Registrar" className="text-xs text-violet-300 hover:underline" />
                 </li>
               ))}
             </ul>
@@ -139,6 +191,18 @@ export default async function Painel() {
               ))}
             </ul>
           )}
+        </Card>
+
+        <Card title="Resultados dos clientes (7 dias)" href="/resultados">
+          <ul className="space-y-2 text-sm">
+            <li className="flex justify-between"><span className="text-zinc-400">Alcance no Instagram</span><span className="tabular-nums">{num(igReach)}</span></li>
+            <li className="flex justify-between"><span className="text-zinc-400">Seguidores ganhos</span><span className="tabular-nums">{num(igGain)}</span></li>
+            <li className="flex justify-between"><span className="text-zinc-400">Posts publicados</span><span className="tabular-nums">{igPosts}</span></li>
+            <li className="flex justify-between"><span className="text-zinc-400">Investido em anúncios</span><span className="tabular-nums">{brl(resSpend)}</span></li>
+            <li className="flex justify-between"><span className="text-zinc-400">Resultados (leads + conversas)</span><span className="tabular-nums">{num(resResults)}{resResults ? <span className="text-zinc-500"> · {brl(resSpend / resResults)}</span> : null}</span></li>
+          </ul>
+          {soc.length === 0 && <p className="mt-2 text-xs text-zinc-500">Instagram dos clientes ainda sem dados: veja Resultados → Conexões.</p>}
+          {stale.length > 0 && <p className="mt-2 text-xs text-amber-300">Sem post há mais de 5 dias: {stale.map((c) => c.name).join(", ")}</p>}
         </Card>
 
         <Card title="Comercial do mês" href="/comercial">

@@ -10,6 +10,7 @@ Construído dentro do Sistema de Aprovação (mesmo app, mesmo banco). Tudo que 
 | `/painel` | Visão do dia: clientes em atenção, carga da equipe, atrasadas, comercial e financeiro do mês, saldo PIX |
 | `/orbita` | Sistema solar 3D dos clientes (WebGL): BRJ no centro, cada cliente é um planeta (tamanho = mensalidade, halo = saúde, luas = serviços, anel = onboarding), câmera livre, clique abre o cliente; cai para a versão 2D se o navegador não tiver WebGL |
 | `/clientes` · `/clientes/novo` · `/clientes/[id]` | Ficha do cliente: visão geral, **linha do tempo** (passado + próximos 30 dias), tarefas, resultados (Meta Ads, CQC, Windsor, metas), financeiro, configurações. Cliente novo gera onboarding automático |
+| `/resultados` | Painel de resultados de todos os clientes: Instagram (seguidores, ganho, alcance, interações, engajamento, posts, último post), tráfego (investido, CTR, leads, conversas, custo por resultado, comparação com o período anterior), melhores posts e conexões. Na ficha do cliente, aba Resultados, entram os gráficos e os posts do Instagram |
 | `/roteirizacao` · `/roteirizacao/[cliente]` | Novo BRJ Operacional: períodos do mês (meta, prazo, captação, vídeo/arte), produção em kanban por etapa, calendário de todos os clientes, semanas (regra da quinta), lista com edição em massa, relatório (próximos 30 dias, atrasados, sem previsão, mensagem de cobrança). Editor de roteiro com layout padrão, prompt para o Claude, envio para a esteira, comentários e aprovação |
 | `/cs` | Sucesso do cliente (Pant): carteira por cor com as 7 dimensões do health score, check-ins da semana por dia fixo, onboarding e kickoff (plano de 15 dias), renovações em 45 dias, expansão e rotinas |
 | `/esteira` | Esteira de produção (substitui o Asana): quadro, lista e por pessoa, subtarefas, comentários, links, timer, prioridade |
@@ -29,7 +30,15 @@ Permissões: login **Admin** vê tudo; login **Equipe** não vê Financeiro, Con
 
 - Vercel Cron: 8h e 18h (horário de Brasília) — `vercel.json`
 - Agendamento do Claude: `https://SEU-DOMINIO/api/sync?key=SYNC_SECRET&by=claude`
-- Botão "Atualizar agora" no Painel / Anúncios / Configurações
+- Botão "Atualizar agora" no Painel / Anúncios / Configurações / Resultados
+- **De hora em hora (7h às 23h)**: `.github/workflows/brj-os-metricas.yml` chama `/api/sync?slot=metricas` (só anúncios, Instagram e Windsor).
+  Grátis no GitHub Actions; precisa dos secrets `BRJ_OS_URL` e `SYNC_SECRET` no repositório e só roda depois do merge na `main`.
+
+### Instagram dos clientes
+- Caminho grátis: o mesmo `META_ACCESS_TOKEN` dos anúncios, com as permissões `instagram_basic`, `instagram_manage_insights`,
+  `pages_show_list`, `pages_read_engagement` e `business_management`. A página e o Instagram de cada cliente precisam estar
+  atribuídos ao usuário do sistema no Gerenciador de Negócios da BRJ. O sync liga cada cliente ao Instagram pelo @ cadastrado.
+- Sem token da Meta, o Instagram vem pelo Windsor (conector `instagram`, plano pago).
 
 ## Variáveis de ambiente novas (Vercel → Settings → Environment Variables)
 
@@ -48,7 +57,7 @@ OS_TELEGRAM_CHAT_ID=    # opcional: chat do Bruno no @brjads_bot para o resumo d
    git checkout brj-os && npm ci
    # .env com DATABASE_URL/DIRECT_URL de produção
    node scripts/brj-os/migrate.mjs
-   node scripts/brj-os/seed.mjs              # equipe, funções, metas, contas, contas de anúncio, códigos dos clientes
+   node scripts/brj-os/seed.mjs              # equipe (Bruno e Júnior; Nati e Gabrielas inativas), funções, metas, contas, contas de anúncio, códigos
    node scripts/brj-os/import-roteirizacao.mjs   # segmento/cidade/Instagram vindos do BRJ Operacional
    node scripts/brj-os/import-roteirizacao-full.mjs --dry   # simulação da migração completa do BRJ Operacional
    node scripts/brj-os/import-roteirizacao-full.mjs         # períodos, roteiros (mesmo id), comentários, tarefas

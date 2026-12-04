@@ -4,6 +4,7 @@ import { generateRecurring } from "../recurring";
 import { generateInvoices, markOverdue } from "../finance";
 import { clientCards, teamLoad } from "../insights";
 import { checkOnboardingDone, functionMap } from "../onboarding";
+import { syncInstagram } from "./instagram";
 import { PROCESSO_BY_ID } from "../processos";
 import { typeFromFuncao } from "../constants";
 import { isoWeek } from "../pantData";
@@ -115,12 +116,21 @@ async function morningDigest(): Promise<boolean> {
 }
 
 /** Atualização completa (rodada 2x ao dia: 8h e 18h). */
-export async function runSync(trigger: "CRON" | "MANUAL" | "CLAUDE", opts: { days?: number } = {}) {
+export async function runSync(trigger: "CRON" | "MANUAL" | "CLAUDE", opts: { days?: number; onlyMetrics?: boolean } = {}) {
   const run = await prisma.syncRun.create({ data: { trigger } });
   const out: Record<string, StepResult> = {};
   const days = opts.days ?? 7;
 
+  // Atualização rápida (de hora em hora): só números de anúncios e redes sociais.
+  if (opts.onlyMetrics) {
+    await step("metaAds", () => syncMetaAds(days), out);
+    await step("instagram", () => syncInstagram(days), out);
+    await step("windsor", () => syncWindsorTools(days), out);
+    return finish(run.id, out);
+  }
+
   await step("metaAds", () => syncMetaAds(days), out);
+  await step("instagram", () => syncInstagram(days), out);
   await step("cqc", () => syncCqc(days), out);
   await step("windsor", () => syncWindsorTools(days), out);
   await step("cobrancas", async () => ({ geradas: await generateInvoices(monthKey()), proximoMes: await generateInvoices(shiftMonth(monthKey(), 1)), atrasadas: await markOverdue() }), out);
@@ -136,12 +146,16 @@ export async function runSync(trigger: "CRON" | "MANUAL" | "CLAUDE", opts: { day
   const hourSP = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(new Date()));
   if (trigger === "CRON" && hourSP < 12) await step("resumoTelegram", () => morningDigest(), out);
 
+  return finish(run.id, out);
+}
+
+async function finish(runId: string, out: Record<string, StepResult>) {
   const failed = Object.values(out).filter((s) => !s.ok).length;
   const withErrors = Object.values(out).some((s) => {
     const info = s.info as { errors?: string[] } | undefined;
     return info?.errors && info.errors.length > 0;
   });
   const status = failed === Object.keys(out).length ? "ERRO" : failed || withErrors ? "PARCIAL" : "OK";
-  await prisma.syncRun.update({ where: { id: run.id }, data: { finishedAt: new Date(), status, detail: JSON.parse(JSON.stringify(out)) } });
-  return { id: run.id, status, steps: out };
+  await prisma.syncRun.update({ where: { id: runId }, data: { finishedAt: new Date(), status, detail: JSON.parse(JSON.stringify(out)) } });
+  return { id: runId, status, steps: out };
 }

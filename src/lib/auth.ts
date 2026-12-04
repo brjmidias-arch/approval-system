@@ -36,8 +36,9 @@ export const authOptions: NextAuthOptions = {
 
         // Login individual da equipe (BRJ OS): tabela User com senha em bcrypt.
         try {
-          const user = await prisma.user.findUnique({ where: { email: credentials.email.trim().toLowerCase() } });
-          if (user && (await bcrypt.compare(credentials.password, user.password))) {
+          const user = await prisma.user.findUnique({ where: { email: credentials.email.trim().toLowerCase() }, include: { teamMember: { select: { active: true } } } });
+          // quem saiu da equipe (pessoa inativa) não entra mais
+          if (user && user.teamMember?.active !== false && (await bcrypt.compare(credentials.password, user.password))) {
             return {
               id: user.id,
               email: user.email,

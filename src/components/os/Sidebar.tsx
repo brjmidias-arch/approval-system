@@ -9,6 +9,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean }[] = [
   { href: "/painel", label: "Painel", icon: "◎" },
   { href: "/orbita", label: "Órbita", icon: "◌" },
   { href: "/clientes", label: "Clientes", icon: "◍" },
+  { href: "/resultados", label: "Resultados", icon: "↗" },
   { href: "/roteirizacao", label: "Roteirização", icon: "✎" },
   { href: "/esteira", label: "Esteira", icon: "▤" },
   { href: "/cs", label: "Sucesso do cliente", icon: "♥" },
