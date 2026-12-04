@@ -17,5 +17,23 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/((?!login).*)", "/api/admin/:path*"],
+  matcher: [
+    "/admin/((?!login).*)",
+    "/api/admin/:path*",
+    // BRJ OS
+    "/painel/:path*",
+    "/orbita/:path*",
+    "/clientes/:path*",
+    "/esteira/:path*",
+    "/equipe/:path*",
+    "/comercial/:path*",
+    "/anuncios/:path*",
+    "/financeiro/:path*",
+    "/processos/:path*",
+    "/config/:path*",
+    "/roteirizacao/:path*",
+    "/cs/:path*",
+    "/resultados/:path*",
+    "/api/os/:path*",
+  ],
 };

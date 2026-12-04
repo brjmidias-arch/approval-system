@@ -7,6 +7,7 @@ export default function AdminNav() {
   const pathname = usePathname();
 
   const links = [
+    { href: "/painel", label: "← BRJ OS" },
     { href: "/admin", label: "Dashboard" },
     { href: "/admin/clients", label: "Clientes" },
     { href: "/admin/feed", label: "Prévia do feed" },
