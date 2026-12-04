@@ -52,25 +52,35 @@ OS_TELEGRAM_CHAT_ID=    # opcional: chat do Bruno no @brjads_bot para o resumo d
 
 ## Colocar no ar (ordem importa)
 
-1. **Migrar o banco ANTES do merge** (só adiciona tabelas/colunas, não apaga nada):
+0. **Backup** do banco de produção (Supabase → Database → Backups, ou `pg_dump`).
+1. **Congelar o BRJ Operacional** no fim do dia (ninguém edita mais lá a partir daqui).
+2. **Banco** (no computador, com `.env` contendo `DATABASE_URL`/`DIRECT_URL` de produção e as chaves do Supabase da roteirização):
    ```bash
+   git clone https://github.com/brjmidias-arch/approval-system && cd approval-system
    git checkout brj-os && npm ci
-   # .env com DATABASE_URL/DIRECT_URL de produção
-   node scripts/brj-os/migrate.mjs
-   node scripts/brj-os/seed.mjs              # equipe (Bruno e Júnior; Nati e Gabrielas inativas), funções, metas, contas, contas de anúncio, códigos
-   node scripts/brj-os/import-roteirizacao.mjs   # segmento/cidade/Instagram vindos do BRJ Operacional
-   node scripts/brj-os/import-roteirizacao-full.mjs --dry   # simulação da migração completa do BRJ Operacional
+   node scripts/brj-os/migrate.mjs                          # 001, 002, 003: só adiciona tabelas e colunas
+   node scripts/brj-os/seed.mjs                             # equipe (Bruno e Júnior), funções, metas, contas, contas de anúncio
+   node scripts/brj-os/import-roteirizacao.mjs              # segmento/cidade/Instagram dos clientes
+   node scripts/brj-os/import-roteirizacao-full.mjs --dry   # conferir os números
    node scripts/brj-os/import-roteirizacao-full.mjs         # períodos, roteiros (mesmo id), comentários, tarefas
    ASANA_TOKEN=... node scripts/brj-os/import-asana.mjs           # simulação
-   ASANA_TOKEN=... node scripts/brj-os/import-asana.mjs --gravar  # importa tarefas e leads
+   ASANA_TOKEN=... node scripts/brj-os/import-asana.mjs --gravar  # tarefas e leads do Asana
    ```
-2. Configurar as variáveis acima na Vercel.
-3. Merge de `brj-os` na `main` → deploy.
-4. Vercel → Domains: adicionar `sistema.brjmidias.com` no mesmo projeto (CNAME `cname.vercel-dns.com`).
-   `sistema.` abre o Painel; `aprovacao.` continua abrindo o painel de aprovação.
-5. Em `/config`: conferir Funções → pessoas, capacidade de cada um e criar os logins da equipe.
-6. Em `/anuncios`: conferir vínculo conta → cliente, marcar a conta da BRJ e informar os conjuntos de dados do CQC.
-7. Em cada cliente → Financeiro: registrar o contrato (gera as cobranças) — ou importar do BRJ Financeiro.
+3. **Vercel → Settings → Environment Variables** (Production e Preview): `META_ACCESS_TOKEN`, `CRON_SECRET`, `SYNC_SECRET`,
+   opcionais `WINDSOR_API_KEY` e `OS_TELEGRAM_CHAT_ID`. As que já existem (banco, NextAuth, Supabase, SMTP) continuam.
+4. **Testar o preview** do branch `brj-os` (Vercel → Deployments): login, Painel, Roteirização, Aprovação de conteúdo.
+5. **Merge** de `brj-os` na `main` → deploy de produção.
+6. **Domínio**: Vercel → Domains → adicionar `sistema.<domínio da BRJ>` no mesmo projeto (CNAME `cname.vercel-dns.com`).
+   `sistema.` abre o Painel; `aprovacao.` continua abrindo o painel de aprovação. O login vale por domínio.
+7. **GitHub → Settings → Secrets and variables → Actions**: `BRJ_OS_URL` e `SYNC_SECRET` (atualização de hora em hora).
+8. **Meta**: usuário do sistema com `ads_read`, `instagram_basic`, `instagram_manage_insights`, `pages_show_list`,
+   `pages_read_engagement`, `business_management`; atribuir a ele contas de anúncio, páginas e Instagram dos clientes.
+9. **Primeira atualização**: botão "Atualizar agora" no Painel; conferir Resultados → Conexões.
+10. **Conferências no sistema**: `/config` (funções, capacidade, logins), `/anuncios` (conta → cliente, conta da BRJ, conjuntos do CQC),
+    contratos em cada cliente → Financeiro.
+11. **Segurança**: Supabase do sistema de aprovação → Settings → API Keys: criar uma secret key nova, trocar
+    `SUPABASE_SERVICE_ROLE_KEY` na Vercel, redeploy e desativar as chaves antigas (a antiga aparece no código do BRJ Operacional).
+12. Depois de uma semana sem problema: desligar brj-roteirizacao.vercel.app e parar de usar o Asana.
 
 ## Pendências de migração
 
