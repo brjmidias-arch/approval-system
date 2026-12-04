@@ -2,11 +2,19 @@ import { prisma } from "@/lib/prisma";
 import { adTotalsByAccount, sumTotals, type AdTotals } from "./metrics";
 import { addDays, dayUTC, startOfMonthUTC, todayKey } from "./format";
 import { TASK_TYPES } from "./constants";
+import { CHURN_LABEL, churnFloor, classify, HEALTH_CLASS, HEALTH_DIMS, type HealthClass, type HealthDim } from "./pant";
 
 export type Health = {
   score: number;
   level: "ok" | "atencao" | "risco";
   flags: { text: string; weight: number }[];
+  /** Health score Pant: 6 dimensões do cliente + entrega da BRJ, 0 a 10 cada. */
+  dims: Record<HealthDim, number>;
+  cls: HealthClass;
+  churnSignals: string[];
+  lastCheckin: string | null;
+  checkinDue: boolean;
+  action: string;
 };
 
 export type ClientCard = {
@@ -27,9 +35,11 @@ export type ClientCard = {
   ownerName: string | null;
 };
 
-function level(score: number): Health["level"] {
-  return score >= 75 ? "ok" : score >= 50 ? "atencao" : "risco";
-}
+const LEVEL: Record<HealthClass, Health["level"]> = { VERDE: "ok", AMARELO: "atencao", VERMELHO: "risco" };
+const RANK: Record<HealthClass, number> = { VERDE: 0, AMARELO: 1, VERMELHO: 2 };
+const worst = (...c: (HealthClass | null | undefined)[]) =>
+  c.filter((x): x is HealthClass => !!x).reduce<HealthClass>((a, b) => (RANK[b] > RANK[a] ? b : a), "VERDE");
+const clamp = (n: number) => Math.max(0, Math.min(10, Math.round(n * 10) / 10));
 
 /** Fim do contrato ativo (início + meses). */
 export function contractEnd(c: { startDate: Date; months: number }): Date {
@@ -40,13 +50,11 @@ export function contractEnd(c: { startDate: Date; months: number }): Date {
 
 /**
  * Visão de todos os clientes com saúde calculada. É a base da Órbita, do Painel e da lista de clientes.
- * Regras da saúde (100 = tudo certo):
- *  - tarefa atrasada: -6 cada (máx. -30)
- *  - social media sem post previsto nos próximos 7 dias: -20 (regra da BRJ: semana seguinte pronta até quinta)
- *  - tráfego sem gasto nos últimos 3 dias: -15 · custo por resultado subiu >30% na semana: -15 · acima da meta de CPL: -10
- *  - cobrança atrasada: -20
- *  - contrato vence em ≤60 dias sem renovação: -10
- *  - muitos ajustes pedidos pelo cliente (≥5 em 30 dias): -10
+ * Health score Pant (0 a 100 = média das dimensões × 10):
+ *  Engajamento, Adoção, Resultado, Percepção de valor, Alinhamento de expectativa, Risco financeiro (Pant) + Entrega BRJ.
+ *  Valor e expectativa vêm do check-in semanal; o resto é calculado dos dados (tarefas, aprovações, anúncios, cobranças, contrato).
+ *  Verde ≥ 70 · Amarelo 50 a 69 · Vermelho < 50. Sinais de churn puxam a cor: 1 sinal = no mínimo amarelo; 2 ou 1 grave = vermelho.
+ *  A cor marcada à mão no check-in também vale (fica a pior das duas).
  */
 export async function clientCards(opts: { includeInactive?: boolean } = {}): Promise<ClientCard[]> {
   const today = dayUTC(todayKey());
@@ -62,7 +70,7 @@ export async function clientCards(opts: { includeInactive?: boolean } = {}): Pro
   });
 
   const ids = clients.map((c) => c.id);
-  const [openByClient, overdueByClient, posts, invoicesLate, adjustments] = await Promise.all([
+  const [openByClient, overdueByClient, posts, invoicesLate, adjustments, checkins, waitingApproval, lateScripts] = await Promise.all([
     prisma.task.groupBy({ by: ["clientId"], where: { clientId: { in: ids }, status: { notIn: ["CONCLUIDO", "BACKLOG"] }, parentId: null }, _count: true }),
     prisma.task.groupBy({ by: ["clientId"], where: { clientId: { in: ids }, status: { notIn: ["CONCLUIDO", "BACKLOG"] }, dueDate: { lt: today } }, _count: true }),
     prisma.contentItem.groupBy({
@@ -76,12 +84,25 @@ export async function clientCards(opts: { includeInactive?: boolean } = {}): Pro
       where: { source: "CLIENTE", createdAt: { gte: addDays(today, -30) } },
       _count: true,
     }),
+    prisma.clientCheckin.findMany({ where: { clientId: { in: ids }, weekOf: { gte: addDays(today, -35) } }, orderBy: { weekOf: "desc" } }),
+    prisma.contentItem.groupBy({
+      by: ["clientId"],
+      where: { clientId: { in: ids }, clientReviewAt: { lt: addDays(today, -3) }, approvalItem: { status: "PENDING" } },
+      _count: true,
+    }),
+    prisma.script.groupBy({
+      by: ["clientId"],
+      where: { clientId: { in: ids }, scriptDeadline: { lt: today }, stage: { in: ["PRE_ROTEIRO", "ROTEIRIZACAO"] } },
+      _count: true,
+    }),
   ]);
   const cnt = (rows: { clientId: string | null; _count: number }[]) => new Map(rows.map((r) => [r.clientId, r._count]));
   const openMap = cnt(openByClient);
   const overdueMap = cnt(overdueByClient);
   const postMap = cnt(posts);
   const lateMap = cnt(invoicesLate);
+  const waitMap = cnt(waitingApproval);
+  const lateScriptMap = new Map(lateScripts.map((r) => [r.clientId, r._count]));
 
   // ajustes do cliente por cliente
   const adjItems = adjustments.length
@@ -104,39 +125,121 @@ export async function clientCards(opts: { includeInactive?: boolean } = {}): Pro
 
   return clients.map((c) => {
     const flags: Health["flags"] = [];
+    const myCheckins = checkins.filter((k) => k.clientId === c.id);
+    const last = myCheckins[0] ?? null;
+    const recent = last && last.weekOf >= addDays(today, -14) ? last : null;
+    const signals = recent?.churnSignals ?? [];
+    const has = (k: string) => signals.includes(k);
+
+    // ----- Entrega BRJ
     const overdue = overdueMap.get(c.id) ?? 0;
-    if (overdue) flags.push({ text: `${overdue} tarefa(s) atrasada(s)`, weight: Math.min(30, overdue * 6) });
-
     const nextWeekPosts = postMap.get(c.id) ?? 0;
-    if (c.services.includes("SOCIAL_MEDIA") && c.status === "ATIVO" && nextWeekPosts === 0)
+    const lateScr = lateScriptMap.get(c.id) ?? 0;
+    let entrega = 10;
+    if (overdue) {
+      entrega -= Math.min(6, overdue * 1.5);
+      flags.push({ text: `${overdue} tarefa(s) atrasada(s)`, weight: Math.min(30, overdue * 6) });
+    }
+    if (c.services.includes("SOCIAL_MEDIA") && c.status === "ATIVO" && nextWeekPosts === 0) {
+      entrega -= 3;
       flags.push({ text: "Nenhum post previsto nos próximos 7 dias", weight: 20 });
+    }
+    if (lateScr) {
+      entrega -= Math.min(3, lateScr);
+      flags.push({ text: `${lateScr} roteiro(s) com prazo vencido`, weight: 10 });
+    }
 
+    // ----- Resultado (anúncios + metas)
+    let resultado = 7;
     let a7: AdTotals | null = null;
     let p7: AdTotals | null = null;
     if (c.adAccounts.length) {
       a7 = sumTotals(c.adAccounts.map((a) => ads7[a.id]).filter(Boolean));
       p7 = sumTotals(c.adAccounts.map((a) => adsPrev7[a.id]).filter(Boolean));
       const a3 = sumTotals(c.adAccounts.map((a) => ads3[a.id]).filter(Boolean));
-      if (c.services.includes("TRAFEGO") && c.status === "ATIVO" && a3.spend === 0 && p7.spend > 0)
+      if (c.services.includes("TRAFEGO") && c.status === "ATIVO" && a3.spend === 0 && p7.spend > 0) {
+        resultado -= 3;
         flags.push({ text: "Anúncios sem gasto nos últimos 3 dias", weight: 15 });
-      if (a7.cpr && p7.cpr && a7.cpr > p7.cpr * 1.3)
+      }
+      if (a7.cpr && p7.cpr && a7.cpr > p7.cpr * 1.3) {
+        resultado -= 3;
         flags.push({ text: `Custo por resultado subiu ${Math.round((a7.cpr / p7.cpr - 1) * 100)}% na semana`, weight: 15 });
+      } else if (a7.cpr && p7.cpr && a7.cpr < p7.cpr * 0.9) resultado += 2;
       const cplGoal = c.goals.find((g) => g.metric === "CPL");
-      if (cplGoal && a7.cpr && a7.cpr > cplGoal.target) flags.push({ text: "Custo por lead acima da meta", weight: 10 });
+      if (cplGoal && a7.cpr) {
+        if (a7.cpr > cplGoal.target) {
+          resultado -= 2;
+          flags.push({ text: "Custo por lead acima da meta", weight: 10 });
+        } else resultado += 1;
+      }
     }
+    if (recent?.numbersShared) resultado += 1;
+    if (has("NAO_VE_RESULTADO")) resultado = Math.min(resultado, 3);
 
-    if (lateMap.get(c.id)) flags.push({ text: "Cobrança em atraso", weight: 20 });
+    // ----- Engajamento
+    let engajamento = 7;
+    if (recent) engajamento = recent.responded ? 9 : recent.sent ? 4 : 6;
+    const waiting = waitMap.get(c.id) ?? 0;
+    if (waiting) {
+      engajamento -= 2;
+      flags.push({ text: `${waiting} conteúdo(s) esperando aprovação do cliente há mais de 3 dias`, weight: 8 });
+    }
+    if (has("DEMORA_RESPONDER")) engajamento -= 3;
+    if (has("SUMIU_CHECKIN")) engajamento -= 3;
 
+    // ----- Adoção
+    let adocao = 8;
+    const adj = adjByClient.get(c.id) ?? 0;
+    if (adj >= 5) {
+      adocao -= 2;
+      flags.push({ text: `${adj} ajustes pedidos pelo cliente em 30 dias`, weight: 10 });
+    }
+    if (waiting >= 3) adocao -= 2;
+    if (has("PAROU_MATERIAL")) adocao -= 4;
+
+    // ----- Percepção de valor e expectativa (check-in)
+    let valor = recent?.valueScore ?? 7;
+    if (has("RECLAMA_PRECO")) valor -= 2;
+    let expectativa = recent?.expectationScore ?? 7;
+    if (has("COMPARA_CONCORRENTE")) expectativa -= 2;
+    if (has("MUDOU_TOM")) expectativa -= 2;
+
+    // ----- Risco financeiro
+    let financeiro = 10;
+    if (lateMap.get(c.id)) {
+      financeiro = 2;
+      flags.push({ text: "Cobrança em atraso", weight: 20 });
+    }
     const active = c.contracts[0];
     const end = active ? contractEnd(active) : null;
     if (end) {
       const left = Math.round((end.getTime() - today.getTime()) / 86400000);
-      if (left <= 60) flags.push({ text: left < 0 ? "Contrato vencido" : `Contrato vence em ${left} dias`, weight: 10 });
+      if (left <= 60) {
+        financeiro -= left < 0 ? 5 : left <= 45 ? 3 : 1;
+        flags.push({ text: left < 0 ? "Contrato vencido" : `Contrato vence em ${left} dias`, weight: 10 });
+      }
     }
-    const adj = adjByClient.get(c.id) ?? 0;
-    if (adj >= 5) flags.push({ text: `${adj} ajustes pedidos pelo cliente em 30 dias`, weight: 10 });
+    if (has("VAMOS_PAUSAR") || has("MES_QUE_VEM")) financeiro -= 4;
 
-    const score = Math.max(0, 100 - flags.reduce((s, f) => s + f.weight, 0));
+    // ----- Check-in em dia?
+    const startedLongAgo = !c.startedAt || c.startedAt < addDays(today, -10);
+    const checkinDue = c.status === "ATIVO" && startedLongAgo && (!last || last.weekOf < addDays(today, -8));
+    if (checkinDue) flags.push({ text: last ? "Check-in semanal atrasado" : "Sem check-in registrado", weight: 5 });
+    for (const sg of signals) flags.push({ text: `Sinal de churn: ${CHURN_LABEL[sg] ?? sg}`, weight: 25 });
+
+    const dims = {
+      engajamento: clamp(engajamento),
+      adocao: clamp(adocao),
+      resultado: clamp(resultado),
+      valor: clamp(valor),
+      expectativa: clamp(expectativa),
+      financeiro: clamp(financeiro),
+      entrega: clamp(entrega),
+    } as Record<HealthDim, number>;
+    const score = Math.round((HEALTH_DIMS.reduce((s, d) => s + dims[d.key], 0) / HEALTH_DIMS.length) * 10);
+    const manual = recent?.classification as HealthClass | undefined;
+    const cls = worst(classify(score), churnFloor(signals), manual && HEALTH_CLASS[manual] ? manual : null);
+
     return {
       id: c.id,
       name: c.name,
@@ -151,7 +254,17 @@ export async function clientCards(opts: { includeInactive?: boolean } = {}): Pro
       nextWeekPosts,
       ads7: a7,
       adsPrev7: p7,
-      health: { score, level: level(score), flags: flags.sort((a, b) => b.weight - a.weight) },
+      health: {
+        score,
+        level: LEVEL[cls],
+        flags: flags.sort((a, b) => b.weight - a.weight),
+        dims,
+        cls,
+        churnSignals: signals,
+        lastCheckin: last ? last.weekOf.toISOString().slice(0, 10) : null,
+        checkinDue,
+        action: recent?.action || HEALTH_CLASS[cls].action,
+      },
       ownerName: c.owner?.name ?? null,
     };
   });

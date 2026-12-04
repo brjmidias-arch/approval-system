@@ -9,7 +9,9 @@ export type Processo = {
   id: string; area: string; nome: string; objetivo: string; gatilho: string; dono: string; base: string; etapas: Etapa[];
 };
 
-export const PROCESSOS: Processo[] = [
+import { PANT_PROCESSOS } from "./pant";
+
+const BASE_PROCESSOS: Processo[] = [
  {
   "id": "P01",
   "area": "Comercial",
@@ -2368,6 +2370,8 @@ export const PROCESSOS: Processo[] = [
   ]
  }
 ];
+
+export const PROCESSOS: Processo[] = [...BASE_PROCESSOS, ...PANT_PROCESSOS];
 
 export const PROCESSO_BY_ID: Record<string, Processo> = Object.fromEntries(PROCESSOS.map((p) => [p.id, p]));
 

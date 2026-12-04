@@ -57,7 +57,9 @@ export async function generateRecurring(now = new Date()): Promise<number> {
       plans.push({ key: `P15:${c.id}:${wk}`, processId: "P15", clientId: c.id, title: `${tag}Otimização + relatório semanal de tráfego`, due: friday, start: monday });
     }
     if (c.status === "ATIVO") {
-      plans.push({ key: `P20:${c.id}:${wk}`, processId: "P20", clientId: c.id, title: `${tag}Análise semanal e KPI de entregáveis`, due: monday, start: monday });
+      // Check-in semanal Pant no dia fixo do cliente (inclui a análise semanal de números).
+      const wd = Math.min(5, Math.max(1, c.checkinWeekday ?? 1));
+      plans.push({ key: `CS02:${c.id}:${wk}`, processId: "CS02", clientId: c.id, title: `${tag}Check-in semanal`, due: addDays(monday, wd - 1), start: monday });
     }
     for (const ct of c.contracts) {
       const end = new Date(ct.startDate);
@@ -68,6 +70,8 @@ export async function generateRecurring(now = new Date()): Promise<number> {
       }
     }
   }
+  plans.push({ key: `CS04:${month}`, processId: "CS04", clientId: null, title: `Revisão da carteira e do churn de ${monthLabel(month)}`, due: dateIn(month, 5), start: dateIn(month, 1) });
+  plans.push({ key: `FIN01:${wk}`, processId: "FIN01", clientId: null, title: `BPO financeiro da semana`, due: friday, start: monday });
   plans.push({ key: `P22:${month}`, processId: "P22", clientId: null, title: `Fechamento financeiro de ${monthLabel(month)}`, due: dateIn(month, 5), start: dateIn(month, 1) });
 
   const fmap = await functionMap();

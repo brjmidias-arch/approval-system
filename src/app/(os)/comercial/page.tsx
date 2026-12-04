@@ -7,8 +7,12 @@ import { CHANNELS } from "@/lib/os/constants";
 import { Card, Empty, PageHeader, Stat, Table } from "@/components/os/ui";
 import { BarChart, Funnel } from "@/components/os/charts";
 import LeadBoard, { type LeadDTO } from "@/components/os/LeadBoard";
+import { BENCHMARKS, KPI_CHANNELS, LOSS_TYPES, SALES_RITUALS } from "@/lib/os/pant";
+import { getChecklists, isoWeek } from "@/lib/os/pantData";
+import { DeleteKpi, KpiForm } from "@/components/os/PantForms";
+import { Checklist } from "@/components/os/CsForms";
 
-const MEETING = ["REUNIAO_AGENDADA", "REUNIAO_FEITA", "PROPOSTA", "GANHO"];
+const MEETING = ["REUNIAO_AGENDADA", "CONFIRMADO", "REUNIAO_FEITA", "PROPOSTA", "GANHO"];
 const PAID = ["ANUNCIO_FORMULARIO", "ANUNCIO_WHATSAPP"];
 
 export default async function ComercialPage({ searchParams }: { searchParams: { mes?: string } }) {
@@ -19,7 +23,8 @@ export default async function ComercialPage({ searchParams }: { searchParams: { 
   const today = dayUTC(todayKey());
   const sixAgo = new Date(shiftMonth(monthKey(), -5) + "-01T00:00:00.000Z");
 
-  const [{ members }, monthLeads, openLeads, agencyAccs, hist, contracts] = await Promise.all([
+  const ritualKey = `rituais_comerciais:${isoWeek(todayKey())}`;
+  const [{ members }, monthLeads, openLeads, agencyAccs, hist, contracts, kpis, rituals] = await Promise.all([
     lookups(),
     prisma.lead.findMany({ where: { createdAt: { gte: from, lt: to } } }),
     prisma.lead.findMany({
@@ -31,6 +36,8 @@ export default async function ComercialPage({ searchParams }: { searchParams: { 
     prisma.adAccount.findMany({ where: { isAgency: true } }),
     prisma.lead.findMany({ where: { createdAt: { gte: sixAgo } }, select: { createdAt: true, stage: true, wonAt: true } }),
     prisma.contract.findMany({ where: { status: "ATIVO" }, include: { client: { select: { name: true, id: true } } } }),
+    prisma.dailyKpi.findMany({ where: { date: { gte: from, lt: to } }, orderBy: [{ date: "desc" }, { channel: "asc" }] }),
+    getChecklists([ritualKey]),
   ]);
 
   const spendTotals = agencyAccs.length ? sumTotals(Object.values(await adTotalsByAccount(from, addDays(to, -1), agencyAccs.map((a) => a.id)))) : null;
@@ -41,6 +48,21 @@ export default async function ComercialPage({ searchParams }: { searchParams: { 
   const paidLeads = monthLeads.filter((l) => PAID.includes(l.channel));
   const paidWon = won.filter((l) => PAID.includes(l.channel));
   const newMrr = won.reduce((s, l) => s + Number(l.value ?? 0), 0);
+  const k = (f: "spend" | "leads" | "mqls" | "approaches" | "replies" | "connected" | "scheduled" | "held" | "sales") => kpis.reduce((a, r) => a + (r[f] ?? 0), 0);
+  const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
+  const leadMql = monthLeads.filter((l) => l.mql != null);
+  const leadShow = monthLeads.filter((l) => l.showUp != null);
+  const kpiSpend = k("spend") || spend;
+  const actual: Record<string, number | null> = {
+    ctr: spendTotals?.ctr ?? null,
+    cpl: ratio(kpiSpend, k("leads") || paidLeads.length),
+    mql: k("leads") ? ratio(k("mqls"), k("leads")) : ratio(leadMql.filter((l) => l.mql).length, leadMql.length),
+    conexao: ratio(k("connected"), k("leads") || k("approaches")),
+    dm: ratio(k("replies"), k("approaches")),
+    showup: k("scheduled") ? ratio(k("held"), k("scheduled")) : ratio(leadShow.filter((l) => l.showUp).length, leadShow.length),
+    fechamento: k("held") ? ratio(k("sales"), k("held")) : ratio(won.length, monthLeads.filter((l) => l.showUp || ["REUNIAO_FEITA", "PROPOSTA", "GANHO"].includes(l.stage)).length),
+  };
+  const lost = monthLeads.filter((l) => l.stage === "PERDIDO");
 
   const channels = Object.keys(CHANNELS)
     .map((ch) => {
@@ -61,6 +83,9 @@ export default async function ComercialPage({ searchParams }: { searchParams: { 
     channel: l.channel, campaign: l.campaign, offer: l.offer, stage: l.stage, value: l.value != null ? Number(l.value) : null,
     ownerId: l.ownerId, nextActionAt: l.nextActionAt?.toISOString() ?? null, meetingAt: l.meetingAt?.toISOString() ?? null,
     notes: l.notes, lostReason: l.lostReason, clientId: l.clientId, createdAt: l.createdAt.toISOString(),
+    mql: l.mql, revenueRange: l.revenueRange, decisionMaker: l.decisionMaker, painPoint: l.painPoint, goal: l.goal, urgency: l.urgency,
+    icpFit: l.icpFit, awareness: l.awareness, lossType: l.lossType, spin: (l.spin as Record<string, string> | null) ?? null,
+    confirmations: (l.confirmations as Record<string, boolean> | null) ?? null, showUp: l.showUp, contractMonths: l.contractMonths,
     activities: l.activities.map((a) => ({ id: a.id, type: a.type, body: a.body, createdBy: a.createdBy, createdAt: a.createdAt.toISOString() })),
   }));
 
@@ -141,7 +166,97 @@ export default async function ComercialPage({ searchParams }: { searchParams: { 
         </Card>
       </div>
 
-      <h2 className="text-sm font-medium text-zinc-200 mb-3">Pipeline</h2>
+      <div className="mb-6 grid gap-4 xl:grid-cols-3">
+        <Card title="Indicadores do mês × referências Pant">
+          <ul className="space-y-2 text-sm">
+            {BENCHMARKS.map((b) => {
+              const v = actual[b.key];
+              const good = v == null ? null : b.dir === "up" ? v >= (b.min ?? 0) : v <= (b.max ?? Infinity);
+              return (
+                <li key={b.key} className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-300">{b.label}<span className="block text-[11px] text-zinc-500">ref. {b.ref}</span></span>
+                  <span className={`tabular-nums ${good == null ? "text-zinc-500" : good ? "text-emerald-300" : "text-red-300"}`}>
+                    {v == null ? "—" : b.unit === "brl" ? brl(v) : pct(v, 1)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-3 text-[11px] text-zinc-500">Vem dos KPIs diários lançados; sem lançamento, usa os campos dos leads (MQL, compareceu).</p>
+        </Card>
+        <Card title="KPIs diários" className="xl:col-span-2">
+          <KpiForm />
+          {kpis.length === 0 ? <div className="mt-3"><Empty>Nenhum KPI lançado em {monthLabel(month)}.</Empty></div> : (
+            <div className="mt-4 overflow-x-auto">
+              <Table head={["Dia", "Canal", "Verba", "Leads", "MQL", "Taxa MQL", "CPMQL", "Agend.", "Realiz.", "Show-up", "Vendas", ""]}>
+                {kpis.map((r) => (
+                  <tr key={r.id} title={r.notes ?? ""}>
+                    <td className="py-1.5 text-zinc-300">{fmtDate(r.date)}</td>
+                    <td className="text-zinc-400">{KPI_CHANNELS[r.channel] ?? r.channel}</td>
+                    <td className="tabular-nums">{r.spend != null ? brl(r.spend) : "—"}</td>
+                    <td className="tabular-nums">{r.leads ?? "—"}</td>
+                    <td className="tabular-nums">{r.mqls ?? "—"}</td>
+                    <td className="tabular-nums text-zinc-400">{pct(ratio(r.mqls ?? 0, r.leads ?? 0), 0)}</td>
+                    <td className="tabular-nums text-zinc-400">{r.spend && r.mqls ? brl(r.spend / r.mqls) : "—"}</td>
+                    <td className="tabular-nums">{r.scheduled ?? "—"}</td>
+                    <td className="tabular-nums">{r.held ?? "—"}</td>
+                    <td className="tabular-nums text-zinc-400">{pct(ratio(r.held ?? 0, r.scheduled ?? 0), 0)}</td>
+                    <td className="tabular-nums">{r.sales ?? "—"}</td>
+                    <td><DeleteKpi id={r.id} /></td>
+                  </tr>
+                ))}
+                <tr className="font-medium">
+                  <td className="py-1.5 text-zinc-200">Mês</td><td />
+                  <td className="tabular-nums">{brl(k("spend"))}</td>
+                  <td className="tabular-nums">{k("leads")}</td>
+                  <td className="tabular-nums">{k("mqls")}</td>
+                  <td className="tabular-nums">{pct(ratio(k("mqls"), k("leads")), 0)}</td>
+                  <td className="tabular-nums">{k("mqls") ? brl(k("spend") / k("mqls")) : "—"}</td>
+                  <td className="tabular-nums">{k("scheduled")}</td>
+                  <td className="tabular-nums">{k("held")}</td>
+                  <td className="tabular-nums">{pct(ratio(k("held"), k("scheduled")), 0)}</td>
+                  <td className="tabular-nums">{k("sales")}</td><td />
+                </tr>
+              </Table>
+            </div>
+          )}
+        </Card>
+        <Card title="Rituais comerciais da semana">
+          <Checklist storeKey={ritualKey} items={SALES_RITUALS.map((r) => r.label)} done={rituals[ritualKey]} />
+        </Card>
+        <Card title={`Perdas do mês (${lost.length})`}>
+          {lost.length === 0 ? <Empty>Nenhuma perda.</Empty> : (
+            <ul className="space-y-1.5 text-sm">
+              {Object.entries(LOSS_TYPES).map(([key, label]) => {
+                const n = lost.filter((l) => (l.lossType ?? "OUTRO") === key).length;
+                return n ? <li key={key} className="flex justify-between"><span className="text-zinc-300">{label}</span><span className="text-zinc-400">{n} · {pct(n / lost.length, 0)}</span></li> : null;
+              })}
+            </ul>
+          )}
+        </Card>
+        <Card title="Pré-call e confirmações">
+          {(() => {
+            const sched = openLeads.filter((l) => ["REUNIAO_AGENDADA", "CONFIRMADO"].includes(l.stage));
+            if (!sched.length) return <Empty>Nenhuma reunião agendada.</Empty>;
+            return (
+              <ul className="space-y-1.5 text-sm">
+                {sched.map((l) => {
+                  const c = (l.confirmations as Record<string, boolean> | null) ?? {};
+                  const n = Object.values(c).filter(Boolean).length;
+                  return (
+                    <li key={l.id} className="flex justify-between gap-2">
+                      <span className="truncate text-zinc-200">{l.company || l.name}</span>
+                      <span className="whitespace-nowrap text-xs text-zinc-400">{l.meetingAt ? fmtDate(l.meetingAt) : "sem horário"} · conf. {n}/4</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            );
+          })()}
+        </Card>
+      </div>
+
+      <h2 className="text-sm font-medium text-zinc-200 mb-3">Pipeline (CRM Pant)</h2>
       <LeadBoard leads={leads} members={members.map((m) => ({ id: m.id, name: m.name }))} />
     </>
   );

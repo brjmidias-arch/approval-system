@@ -1,3 +1,4 @@
+import { PANT_PIPELINE } from "./pant";
 // Rótulos e cores do BRJ OS. Tudo que aparece na tela passa por aqui.
 
 export const CLIENT_STATUS: Record<string, { label: string; color: string }> = {
@@ -85,16 +86,7 @@ export const CONTENT_STATUS: Record<string, string> = {
   PUBLISHED: "publicado",
 };
 
-export const LEAD_STAGES: { key: string; label: string; color: string }[] = [
-  { key: "NOVO", label: "Novo", color: "sky" },
-  { key: "CONTATO", label: "Em contato", color: "sky" },
-  { key: "QUALIFICADO", label: "Qualificado", color: "violet" },
-  { key: "REUNIAO_AGENDADA", label: "Reunião agendada", color: "violet" },
-  { key: "REUNIAO_FEITA", label: "Reunião feita", color: "amber" },
-  { key: "PROPOSTA", label: "Proposta", color: "amber" },
-  { key: "GANHO", label: "Ganho", color: "emerald" },
-  { key: "PERDIDO", label: "Perdido", color: "red" },
-];
+export const LEAD_STAGES: { key: string; label: string; color: string }[] = PANT_PIPELINE;
 export const LEAD_STAGE_LABEL = Object.fromEntries(LEAD_STAGES.map((s) => [s.key, s.label]));
 
 export const CHANNELS: Record<string, string> = {

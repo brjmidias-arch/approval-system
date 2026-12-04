@@ -12,6 +12,10 @@ import { CLIENT_STATUS, CONTENT_STATUS, EVENT_TYPES, GOAL_METRICS, SERVICES, TAS
 import { Badge, Card, Delta, Empty, PageHeader, Progress, Stat, Table, Tabs } from "@/components/os/ui";
 import { AreaChart } from "@/components/os/charts";
 import TaskBoard from "@/components/os/TaskBoard";
+import { ClassBadge, HealthDims } from "@/components/os/HealthDims";
+import { CheckinButton, CsOnboardingForm, PlanCheck, type CheckinDTO } from "@/components/os/CsForms";
+import type { PlanItem } from "@/app/(os)/pantActions";
+import { CHECKIN_QUESTIONS, CHURN_LABEL, HEALTH_CLASS, HEALTH_DIMS, WEEKDAYS } from "@/lib/os/pant";
 import { ClientSettings, ContractForm, DeleteEventButton, EventForm, GoalEditor, RunOnboardingButton } from "@/components/os/ClientForms";
 
 export default async function ClientePage({ params, searchParams }: { params: { id: string }; searchParams: { tab?: string } }) {
@@ -35,6 +39,7 @@ export default async function ClientePage({ params, searchParams }: { params: { 
     { key: "timeline", label: "Linha do tempo" },
     { key: "tarefas", label: "Tarefas" },
     { key: "resultados", label: "Resultados" },
+    { key: "cs", label: "Sucesso do cliente" },
     ...(isAdmin ? [{ key: "financeiro", label: "Financeiro" }] : []),
     { key: "config", label: "Configurações" },
   ];
@@ -65,6 +70,7 @@ export default async function ClientePage({ params, searchParams }: { params: { 
       {tab === "timeline" && <Timeline clientId={client.id} />}
       {tab === "tarefas" && <Tarefas clientId={client.id} />}
       {tab === "resultados" && <Resultados clientId={client.id} accountIds={client.adAccounts.map((a) => a.id)} datasets={client.adAccounts.filter((a) => a.datasetId).map((a) => a.datasetId!)} goals={client.goals} />}
+      {tab === "cs" && <Sucesso clientId={client.id} name={client.name} card={card} />}
       {tab === "financeiro" && isAdmin && <Financeiro clientId={client.id} services={client.services} />}
       {tab === "config" && <Config clientId={client.id} />}
     </>
@@ -447,5 +453,77 @@ async function Config({ clientId }: { clientId: string }) {
       members={members}
       adAccounts={adAccounts.map((a) => ({ id: a.id, name: a.name, clientId: a.clientId, datasetId: a.datasetId, paymentType: a.paymentType, balanceRef: a.balanceRef != null ? Number(a.balanceRef) : null }))}
     />
+  );
+}
+
+async function Sucesso({ clientId, name, card }: { clientId: string; name: string; card: Awaited<ReturnType<typeof clientCards>>[number] }) {
+  const [c, checkins] = await Promise.all([
+    prisma.client.findUniqueOrThrow({ where: { id: clientId }, select: { onboardingCallAt: true, kickoffAt: true, checkinWeekday: true, onboardingRecord: true, plan15: true } }),
+    prisma.clientCheckin.findMany({ where: { clientId }, orderBy: { weekOf: "desc" }, take: 12 }),
+  ]);
+  const plan = (c.plan15 as PlanItem[] | null) ?? [];
+  const dto = (k: (typeof checkins)[number]): CheckinDTO => ({ ...(k as unknown as CheckinDTO), weekOf: k.weekOf.toISOString().slice(0, 10) });
+  const h = card.health;
+  const localDT = (d: Date | null) => (d ? new Date(d.getTime() - 3 * 3600000).toISOString().slice(0, 16) : null);
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card title="Health score (Pant)">
+          <div className="mb-3 flex items-center gap-2">
+            <ClassBadge cls={h.cls} score={h.score} />
+            <span className="text-xs text-zinc-500">check-in: {WEEKDAYS[c.checkinWeekday]}</span>
+          </div>
+          <HealthDims dims={h.dims} />
+          <p className="mt-3 text-[11px] text-zinc-500">{HEALTH_DIMS.map((d) => `${d.label}: ${d.hint}`).join(" ")}</p>
+        </Card>
+        <Card title="O que fazer agora">
+          <p className="text-sm text-zinc-200">{h.action}</p>
+          <p className="mt-1 text-xs text-zinc-500">{HEALTH_CLASS[h.cls].action}</p>
+          {h.churnSignals.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1">{h.churnSignals.map((s) => <span key={s} className="rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] text-red-200">{CHURN_LABEL[s] ?? s}</span>)}</div>
+          )}
+          <ul className="mt-3 space-y-1 text-xs text-amber-200">{h.flags.slice(0, 6).map((f) => <li key={f.text}>• {f.text}</li>)}</ul>
+          <div className="mt-4"><CheckinButton clientId={clientId} clientName={name} initial={checkins[0] && checkins[0].weekOf >= addDays(dayUTC(todayKey()), -6) ? dto(checkins[0]) : null} /></div>
+        </Card>
+        <Card title="Plano dos primeiros 15 dias">
+          {plan.length === 0 ? <Empty>Sem plano. Monte no onboarding abaixo.</Empty> : <div className="space-y-1.5">{plan.map((p) => <PlanCheck key={p.id} clientId={clientId} item={p} />)}</div>}
+        </Card>
+      </div>
+      <Card title="Check-ins">
+        {checkins.length === 0 ? <Empty>Nenhum check-in registrado.</Empty> : (
+          <div className="space-y-3">
+            {checkins.map((k) => (
+              <div key={k.id} className="rounded-lg border border-white/10 p-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                  <span className="text-zinc-200">Semana de {fmtDate(k.weekOf)}</span>
+                  {k.classification && <ClassBadge cls={k.classification as keyof typeof HEALTH_CLASS} />}
+                  <span>{k.responded ? "respondeu" : k.sent ? "enviado sem resposta" : "não enviado"}</span>
+                  {k.valueScore != null && <span>valor {k.valueScore}</span>}
+                  {k.expectationScore != null && <span>expectativa {k.expectationScore}</span>}
+                  {k.churnSignals.map((s) => <span key={s} className="text-red-300">⚠ {CHURN_LABEL[s] ?? s}</span>)}
+                  <span className="ml-auto"><CheckinButton clientId={clientId} clientName={name} initial={dto(k)} label="editar" className="text-xs text-violet-300 hover:underline" /></span>
+                </div>
+                <div className="mt-2 grid gap-2 md:grid-cols-3">
+                  {CHECKIN_QUESTIONS.map((q) => (k[q.key] ? <div key={q.key}><div className="text-[11px] text-zinc-500">{q.label}</div><div className="whitespace-pre-wrap text-zinc-300">{k[q.key]}</div></div> : null))}
+                  {k.action && <div><div className="text-[11px] text-zinc-500">Ação</div><div className="whitespace-pre-wrap text-zinc-300">{k.action}</div></div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card title="Onboarding de CS (call, registro, kickoff e plano de 15 dias)">
+        <CsOnboardingForm
+          clientId={clientId}
+          initial={{
+            onboardingCallAt: localDT(c.onboardingCallAt),
+            kickoffAt: c.kickoffAt ? c.kickoffAt.toISOString().slice(0, 10) : null,
+            checkinWeekday: c.checkinWeekday,
+            record: (c.onboardingRecord as Record<string, string> | null) ?? {},
+            plan15: plan,
+          }}
+        />
+      </Card>
+    </div>
   );
 }

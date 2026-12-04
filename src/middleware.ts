@@ -31,6 +31,8 @@ export const config = {
     "/financeiro/:path*",
     "/processos/:path*",
     "/config/:path*",
+    "/roteirizacao/:path*",
+    "/cs/:path*",
     "/api/os/:path*",
   ],
 };

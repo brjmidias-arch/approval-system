@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { addLeadActivity, createLead, updateLead } from "@/app/(os)/actions";
 import { CHANNELS, LEAD_STAGES } from "@/lib/os/constants";
+import { CONFIRMATIONS, LOSS_TYPES, SPIN_FIELDS } from "@/lib/os/pant";
 
 export type LeadDTO = {
   id: string;
@@ -27,6 +28,19 @@ export type LeadDTO = {
   lostReason: string | null;
   clientId: string | null;
   createdAt: string;
+  mql: boolean | null;
+  revenueRange: string | null;
+  decisionMaker: boolean | null;
+  painPoint: string | null;
+  goal: string | null;
+  urgency: string | null;
+  icpFit: boolean | null;
+  awareness: string | null;
+  lossType: string | null;
+  spin: Record<string, string> | null;
+  confirmations: Record<string, boolean> | null;
+  showUp: boolean | null;
+  contractMonths: number | null;
   activities: { id: string; type: string; body: string | null; createdBy: string | null; createdAt: string }[];
 };
 
@@ -36,6 +50,8 @@ export default function LeadBoard({ leads, members }: { leads: LeadDTO[]; member
   const router = useRouter();
   const [local, setLocal] = useState(leads);
   const [open, setOpen] = useState<string | null>(null);
+  const [forceStage, setForceStage] = useState<string | null>(null);
+  const [dragErr, setDragErr] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [showClosed, setShowClosed] = useState(false);
   const [, start] = useTransition();
@@ -48,9 +64,19 @@ export default function LeadBoard({ leads, members }: { leads: LeadDTO[]; member
     if (!stage) return;
     const l = local.find((x) => x.id === id);
     if (!l || l.stage === stage) return;
+    // Pant: perdido sempre com tipo de perda → abre o lead para escolher
+    if (stage === "PERDIDO" && !l.lossType) {
+      setForceStage("PERDIDO");
+      setOpen(id);
+      return;
+    }
     setLocal((p) => p.map((x) => (x.id === id ? { ...x, stage } : x)));
     start(async () => {
-      await updateLead(id, { stage });
+      const r = await updateLead(id, { stage });
+      if (!r.ok) {
+        setDragErr(r.error);
+        setLocal((p) => p.map((x) => (x.id === id ? { ...x, stage: l.stage } : x)));
+      } else setDragErr(null);
       router.refresh();
     });
   }
@@ -63,8 +89,9 @@ export default function LeadBoard({ leads, members }: { leads: LeadDTO[]; member
       <div className="mb-3 flex items-center gap-3">
         <button className="os-btn" onClick={() => setAdding(true)}>+ Lead</button>
         <label className="flex items-center gap-1.5 text-sm text-zinc-400">
-          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> mostrar ganhos e perdidos
+          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> mostrar fechados e perdidos
         </label>
+        {dragErr && <span className="text-xs text-red-300">{dragErr}</span>}
       </div>
       <DndContext sensors={sensors} onDragEnd={onDragEnd}>
         <div className="flex gap-3 overflow-x-auto pb-4">
@@ -82,6 +109,11 @@ export default function LeadBoard({ leads, members }: { leads: LeadDTO[]; member
                         {l.value ? <span className="text-emerald-300">R$ {l.value.toLocaleString("pt-BR")}</span> : null}
                         {l.meetingAt && <span className="text-violet-300">reunião {new Date(l.meetingAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</span>}
                         {l.nextActionAt && new Date(l.nextActionAt) < new Date() && <span className="text-red-300">follow-up vencido</span>}
+                        {l.mql && <span className="text-sky-300">MQL</span>}
+                        {l.icpFit === false && <span className="text-zinc-500">fora do ICP</span>}
+                        {["REUNIAO_AGENDADA", "CONFIRMADO"].includes(l.stage) && missingPreCall(l).length > 0 && <span className="text-amber-300">faltam {missingPreCall(l).length} campos pré-call</span>}
+                        {["REUNIAO_AGENDADA", "CONFIRMADO"].includes(l.stage) && <span className="text-zinc-400">conf. {CONFIRMATIONS.filter((c) => l.confirmations?.[c.key]).length}/4</span>}
+                        {l.spin?.termometro && <span className="text-fuchsia-300">🌡 {l.spin.termometro}</span>}
                       </div>
                     </div>
                   </Drag>
@@ -91,7 +123,7 @@ export default function LeadBoard({ leads, members }: { leads: LeadDTO[]; member
           })}
         </div>
       </DndContext>
-      {(adding || lead) && <LeadModal lead={adding ? null : lead!} members={members} onClose={() => { setAdding(false); setOpen(null); }} />}
+      {(adding || lead) && <LeadModal lead={adding ? null : lead!} forceStage={forceStage} members={members} onClose={() => { setAdding(false); setOpen(null); setForceStage(null); }} />}
     </div>
   );
 }
@@ -118,7 +150,25 @@ function Drag({ id, children }: { id: string; children: React.ReactNode }) {
   );
 }
 
-function LeadModal({ lead, members, onClose }: { lead: LeadDTO | null; members: Opt[]; onClose: () => void }) {
+/** Campos que a Pant pede preenchidos antes da call. */
+function missingPreCall(l: Pick<LeadDTO, "channel" | "painPoint" | "goal" | "urgency" | "icpFit" | "notes" | "meetingAt" | "awareness" | "spin">): string[] {
+  const out: string[] = [];
+  if (!l.channel || l.channel === "OUTRO") out.push("canal");
+  if (!l.painPoint) out.push("dor");
+  if (!l.goal) out.push("objetivo");
+  if (!l.urgency) out.push("urgência");
+  if (l.icpFit == null) out.push("ICP");
+  if (!l.notes) out.push("histórico");
+  if (!l.meetingAt) out.push("horário");
+  if (!l.awareness) out.push("etapa do funil");
+  if (!l.spin?.expectativa) out.push("expectativa");
+  return out;
+}
+
+const TRI = (v: boolean | null) => (v == null ? "" : v ? "sim" : "nao");
+const fromTri = (v: string) => (v === "" ? null : v === "sim");
+
+function LeadModal({ lead, members, onClose, forceStage }: { lead: LeadDTO | null; members: Opt[]; onClose: () => void; forceStage?: string | null }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
@@ -133,16 +183,46 @@ function LeadModal({ lead, members, onClose }: { lead: LeadDTO | null; members: 
     channel: lead?.channel ?? "ANUNCIO_FORMULARIO",
     campaign: lead?.campaign ?? "",
     offer: lead?.offer ?? "",
-    stage: lead?.stage ?? "NOVO",
+    stage: forceStage ?? lead?.stage ?? "NOVO",
     value: lead?.value != null ? String(lead.value) : "",
     ownerId: lead?.ownerId ?? "",
     nextActionAt: lead?.nextActionAt?.slice(0, 10) ?? "",
-    meetingAt: lead?.meetingAt?.slice(0, 16) ?? "",
+    meetingAt: lead?.meetingAt ? new Date(new Date(lead.meetingAt).getTime() - 3 * 3600000).toISOString().slice(0, 16) : "",
     notes: lead?.notes ?? "",
     lostReason: lead?.lostReason ?? "",
+    revenueRange: lead?.revenueRange ?? "",
+    painPoint: lead?.painPoint ?? "",
+    goal: lead?.goal ?? "",
+    urgency: lead?.urgency ?? "",
+    awareness: lead?.awareness ?? "",
+    lossType: lead?.lossType ?? "",
+    mql: TRI(lead?.mql ?? null),
+    icpFit: TRI(lead?.icpFit ?? null),
+    decisionMaker: TRI(lead?.decisionMaker ?? null),
+    showUp: TRI(lead?.showUp ?? null),
+    contractMonths: lead?.contractMonths != null ? String(lead.contractMonths) : "",
   });
+  const [spin, setSpin] = useState<Record<string, string>>(lead?.spin ?? {});
+  const [conf, setConf] = useState<Record<string, boolean>>(lead?.confirmations ?? {});
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
-  const payload = { ...f, value: f.value ? Number(f.value) : null, ownerId: f.ownerId || null, nextActionAt: f.nextActionAt || null, meetingAt: f.meetingAt || null };
+  const payload = {
+    ...f,
+    value: f.value ? Number(f.value) : null,
+    ownerId: f.ownerId || null,
+    nextActionAt: f.nextActionAt || null,
+    meetingAt: f.meetingAt || null,
+    mql: fromTri(f.mql),
+    icpFit: fromTri(f.icpFit),
+    decisionMaker: fromTri(f.decisionMaker),
+    showUp: fromTri(f.showUp),
+    contractMonths: f.contractMonths ? Number(f.contractMonths) : null,
+    lossType: f.lossType || null,
+    spin,
+    confirmations: conf,
+  };
+  const missing = missingPreCall({ ...payload, icpFit: payload.icpFit, spin });
+  const stageIdx = LEAD_STAGES.findIndex((x) => x.key === f.stage);
+  const afterCall = stageIdx >= LEAD_STAGES.findIndex((x) => x.key === "REUNIAO_FEITA");
 
   const save = () =>
     start(async () => {
@@ -194,8 +274,89 @@ function LeadModal({ lead, members, onClose }: { lead: LeadDTO | null; members: 
           </label>
           {inp("meetingAt", "Reunião", "datetime-local")}
           {inp("nextActionAt", "Próximo follow-up", "date")}
-          {f.stage === "PERDIDO" && inp("lostReason", "Motivo da perda")}
+          {f.stage === "GANHO" && inp("contractMonths", "Meses de contrato", "number")}
         </div>
+        {f.stage === "PERDIDO" && (
+          <div className="mt-3 grid gap-3 rounded-xl border border-red-500/30 bg-red-500/5 p-3 sm:grid-cols-2">
+            <label>
+              <span className="os-label">Tipo de perda *</span>
+              <select className="os-input py-1.5" value={f.lossType} onChange={(e) => set("lossType", e.target.value)}>
+                <option value="">Escolha…</option>
+                {Object.entries(LOSS_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+            {inp("lostReason", "Detalhe da perda")}
+          </div>
+        )}
+
+        <details className="mt-4 rounded-xl border border-white/10 p-3" open={!lead || ["NOVO", "CONTATO", "QUALIFICADO", "REUNIAO_AGENDADA", "CONFIRMADO"].includes(f.stage)}>
+          <summary className="cursor-pointer text-sm text-zinc-200">
+            Qualificação e pré-call {missing.length ? <span className="text-amber-300">· faltam: {missing.join(", ")}</span> : <span className="text-emerald-300">· completo</span>}
+          </summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {(["mql", "icpFit", "decisionMaker"] as const).map((k) => (
+              <label key={k}>
+                <span className="os-label">{k === "mql" ? "MQL (lead qualificado)" : k === "icpFit" ? "Dentro do ICP" : "Fala com o decisor"}</span>
+                <select className="os-input py-1.5" value={f[k]} onChange={(e) => set(k, e.target.value)}>
+                  <option value="">—</option><option value="sim">Sim</option><option value="nao">Não</option>
+                </select>
+              </label>
+            ))}
+            {inp("revenueRange", "Faturamento / porte")}
+            {inp("urgency", "Urgência (quando quer começar)")}
+            <label>
+              <span className="os-label">Etapa do funil / consciência</span>
+              <select className="os-input py-1.5" value={f.awareness} onChange={(e) => set("awareness", e.target.value)}>
+                <option value="">—</option>
+                {["Inconsciente", "Consciente do problema", "Consciente da solução", "Consciente da BRJ", "Pronto para comprar"].map((v) => <option key={v}>{v}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <label><span className="os-label">Dor</span><textarea className="os-input" rows={2} value={f.painPoint} onChange={(e) => set("painPoint", e.target.value)} /></label>
+            <label><span className="os-label">Objetivo</span><textarea className="os-input" rows={2} value={f.goal} onChange={(e) => set("goal", e.target.value)} /></label>
+            <label><span className="os-label">Expectativa</span><textarea className="os-input" rows={2} value={spin.expectativa ?? ""} onChange={(e) => setSpin({ ...spin, expectativa: e.target.value })} /></label>
+          </div>
+          {["REUNIAO_AGENDADA", "CONFIRMADO", "REUNIAO_FEITA"].includes(f.stage) && (
+            <div className="mt-3">
+              <span className="os-label">Confirmações anti no-show</span>
+              <div className="flex flex-wrap gap-3 text-sm text-zinc-300">
+                {CONFIRMATIONS.map((c) => (
+                  <label key={c.key} className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={!!conf[c.key]} onChange={(e) => setConf({ ...conf, [c.key]: e.target.checked })} /> {c.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </details>
+
+        {(afterCall || f.stage === "PERDIDO") && (
+          <details className="mt-3 rounded-xl border border-white/10 p-3" open={afterCall && !lead?.spin?.proximoPasso}>
+            <summary className="cursor-pointer text-sm text-zinc-200">Pós-call: resumo SPIN, termômetro e próximo passo</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label>
+                <span className="os-label">Compareceu?</span>
+                <select className="os-input py-1.5" value={f.showUp} onChange={(e) => set("showUp", e.target.value)}>
+                  <option value="">—</option><option value="sim">Sim</option><option value="nao">Não (no-show)</option>
+                </select>
+              </label>
+              {SPIN_FIELDS.map((sf) =>
+                sf.key === "termometro" ? (
+                  <label key={sf.key}>
+                    <span className="os-label">{sf.label}</span>
+                    <input type="number" min={0} max={10} className="os-input py-1.5" value={spin.termometro ?? ""} onChange={(e) => setSpin({ ...spin, termometro: e.target.value })} />
+                  </label>
+                ) : (
+                  <label key={sf.key}>
+                    <span className="os-label">{sf.label}</span>
+                    <textarea className="os-input" rows={2} value={spin[sf.key] ?? ""} onChange={(e) => setSpin({ ...spin, [sf.key]: e.target.value })} />
+                  </label>
+                )
+              )}
+            </div>
+          </details>
+        )}
         <label className="block mt-3"><span className="os-label">Observações</span><textarea className="os-input" rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></label>
         {err && <p className="mt-2 text-xs text-red-300">{err}</p>}
         <div className="mt-4 flex flex-wrap gap-2">

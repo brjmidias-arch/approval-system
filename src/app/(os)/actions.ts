@@ -25,6 +25,8 @@ async function wrap<T>(fn: () => Promise<T>): Promise<Res<T>> {
 }
 
 const d = (v: string | null | undefined) => (v ? dayUTC(v.slice(0, 10)) : null);
+/** datetime-local vindo do navegador é horário de Brasília. */
+const dtBR = (v: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(v) ? v : v.length === 16 ? `${v}:00-03:00` : v);
 const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
 // ======================= TAREFAS =======================
@@ -118,6 +120,16 @@ async function applyStatus(id: string, status: string) {
   if (status === "CONCLUIDO" && t.parentId) {
     const open = await prisma.task.count({ where: { parentId: t.parentId, status: { not: "CONCLUIDO" } } });
     if (open === 0) await applyStatus(t.parentId, "CONCLUIDO");
+  }
+  // tarefa ligada a um roteiro: concluir a captação/edição avança a etapa do roteiro
+  if (status === "CONCLUIDO" && t.scriptId) {
+    const sc = await prisma.script.findUnique({ where: { id: t.scriptId } });
+    if (sc) {
+      const order = ["PRE_ROTEIRO", "ROTEIRIZACAO", "APROVACAO_ROTEIRO", "CAPTACAO", "PRODUCAO", "REVISAO_INTERNA"];
+      const target = t.type === "CAPTACAO" ? "PRODUCAO" : "REVISAO_INTERNA";
+      if (order.includes(sc.stage) && order.indexOf(sc.stage) < order.indexOf(target))
+        await prisma.script.update({ where: { id: sc.id }, data: { stage: target } });
+    }
   }
   if (status === "CONCLUIDO" && t.clientId) {
     if (t.source === "ONBOARDING") await checkOnboardingDone(t.clientId);
@@ -334,12 +346,27 @@ export type LeadInput = {
   meetingAt?: string | null;
   notes?: string | null;
   lostReason?: string | null;
+  // Pant
+  mql?: boolean | null;
+  revenueRange?: string | null;
+  decisionMaker?: boolean | null;
+  painPoint?: string | null;
+  goal?: string | null;
+  urgency?: string | null;
+  icpFit?: boolean | null;
+  awareness?: string | null;
+  lossType?: string | null;
+  spin?: Record<string, string> | null;
+  confirmations?: Record<string, boolean> | null;
+  showUp?: boolean | null;
+  contractMonths?: number | null;
 };
 
 export async function createLead(input: LeadInput) {
   return wrap(async () => {
     const u = await actionUser();
     if (!input.name?.trim()) throw new Error("Informe o nome do lead.");
+    if (input.stage === "PERDIDO" && !input.lossType) throw new Error("Escolha o tipo de perda antes de salvar como Perdido.");
     const lead = await prisma.lead.create({
       data: {
         name: input.name.trim(),
@@ -355,7 +382,24 @@ export async function createLead(input: LeadInput) {
         value: input.value ?? null,
         ownerId: input.ownerId || u.teamMemberId || null,
         nextActionAt: input.nextActionAt ? new Date(input.nextActionAt) : null,
+        meetingAt: input.meetingAt ? dtBR(input.meetingAt) : null,
         notes: s(input.notes),
+        mql: input.mql ?? null,
+        icpFit: input.icpFit ?? null,
+        decisionMaker: input.decisionMaker ?? null,
+        revenueRange: s(input.revenueRange),
+        painPoint: s(input.painPoint),
+        goal: s(input.goal),
+        urgency: s(input.urgency),
+        awareness: s(input.awareness),
+        spin: input.spin ?? undefined,
+        confirmations: input.confirmations ?? undefined,
+        lossType: s(input.lossType),
+        lostReason: s(input.lostReason),
+        lostAt: input.stage === "PERDIDO" ? new Date() : null,
+        wonAt: input.stage === "GANHO" ? new Date() : null,
+        showUp: input.showUp ?? null,
+        contractMonths: input.contractMonths ?? null,
       },
     });
     await prisma.leadActivity.create({ data: { leadId: lead.id, type: "NOTA", body: "Lead cadastrado", createdBy: u.name } });
@@ -368,15 +412,20 @@ export async function updateLead(id: string, patch: Partial<LeadInput>) {
     const u = await actionUser();
     const before = await prisma.lead.findUniqueOrThrow({ where: { id } });
     const data: Prisma.LeadUncheckedUpdateInput = {};
-    for (const k of ["company", "phone", "instagram", "segment", "city", "campaign", "offer", "notes", "lostReason"] as const) {
+    for (const k of ["company", "phone", "instagram", "segment", "city", "campaign", "offer", "notes", "lostReason", "revenueRange", "painPoint", "goal", "urgency", "awareness", "lossType"] as const) {
       if (patch[k] !== undefined) (data as Record<string, unknown>)[k] = s(patch[k]);
     }
     if (patch.name !== undefined) data.name = patch.name.trim();
+    for (const k of ["mql", "decisionMaker", "icpFit", "showUp"] as const) if (patch[k] !== undefined) data[k] = patch[k];
+    if (patch.contractMonths !== undefined) data.contractMonths = patch.contractMonths;
+    if (patch.spin !== undefined) data.spin = patch.spin ?? Prisma.DbNull;
+    if (patch.confirmations !== undefined) data.confirmations = patch.confirmations ?? Prisma.DbNull;
+    if (patch.stage === "PERDIDO" && !patch.lossType && !before.lossType) throw new Error("Escolha o tipo de perda antes de mover para Perdido.");
     if (patch.channel !== undefined) data.channel = patch.channel;
     if (patch.value !== undefined) data.value = patch.value;
     if (patch.ownerId !== undefined) data.ownerId = patch.ownerId || null;
     if (patch.nextActionAt !== undefined) data.nextActionAt = patch.nextActionAt ? new Date(patch.nextActionAt) : null;
-    if (patch.meetingAt !== undefined) data.meetingAt = patch.meetingAt ? new Date(patch.meetingAt) : null;
+    if (patch.meetingAt !== undefined) data.meetingAt = patch.meetingAt ? dtBR(patch.meetingAt) : null;
     if (patch.stage !== undefined && patch.stage !== before.stage) {
       data.stage = patch.stage;
       if (patch.stage === "GANHO") data.wonAt = new Date();

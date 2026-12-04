@@ -3,7 +3,10 @@ import { syncCqc, syncMetaAds, syncWindsorTools } from "./sources";
 import { generateRecurring } from "../recurring";
 import { generateInvoices, markOverdue } from "../finance";
 import { clientCards, teamLoad } from "../insights";
-import { checkOnboardingDone } from "../onboarding";
+import { checkOnboardingDone, functionMap } from "../onboarding";
+import { PROCESSO_BY_ID } from "../processos";
+import { typeFromFuncao } from "../constants";
+import { isoWeek } from "../pantData";
 import { addDays, brl, dayUTC, monthKey, shiftMonth, todayKey } from "../format";
 
 type StepResult = { ok: boolean; info?: unknown; error?: string };
@@ -30,6 +33,37 @@ async function writeAlerts(): Promise<number> {
         update: {},
       });
       if (Date.now() - r.createdAt.getTime() < 60000) n++;
+    }
+  }
+  // Pant: cliente vermelho = intervenção em 24 a 48h (uma tarefa por semana, só se não houver outra aberta).
+  const red = cards.filter((c) => c.health.cls === "VERMELHO" && c.status === "ATIVO");
+  if (red.length) {
+    const proc = PROCESSO_BY_ID.CS03;
+    const fmap = await functionMap();
+    const today = dayUTC(todayKey());
+    const week = isoWeek(todayKey());
+    for (const c of red) {
+      const open = await prisma.task.findFirst({ where: { clientId: c.id, processId: "CS03", status: { not: "CONCLUIDO" } } });
+      if (open) continue;
+      const recurKey = `CS03:${c.id}:${week}`;
+      if (await prisma.task.findUnique({ where: { recurKey } })) continue;
+      await prisma.task.create({
+        data: {
+          title: `Intervenção: ${c.name} está vermelho (${c.health.score})`,
+          description: `${proc.objetivo}\n\nMotivos: ${c.health.flags.slice(0, 5).map((f) => f.text).join("; ")}\n\nEtapas:\n${proc.etapas.map((e) => `${e.n}. ${e.etapa}: ${e.como}`).join("\n")}`,
+          clientId: c.id,
+          assigneeId: fmap[proc.dono] ?? null,
+          type: typeFromFuncao(proc.dono, proc.id),
+          status: "A_FAZER",
+          priority: "URGENTE",
+          dueDate: addDays(today, 2),
+          processId: "CS03",
+          source: "RECORRENTE",
+          recurKey,
+          createdBy: "sistema",
+        },
+      });
+      n++;
     }
   }
   return n;

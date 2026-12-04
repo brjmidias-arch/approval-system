@@ -46,33 +46,50 @@ model Client {
 
   // ===== BRJ OS =====
   // ATIVO | ONBOARDING | PAUSADO | ENCERRADO
-  status         String        @default("ATIVO")
-  code           String? // apelido curto usado nas tarefas (ex.: MZH, OCD)
-  aliases        String[]      @default([])
-  segment        String?
-  city           String?
-  instagram      String?
-  site           String?
-  color          String?
+  status            String            @default("ATIVO")
+  code              String? // apelido curto usado nas tarefas (ex.: MZH, OCD)
+  aliases           String[]          @default([])
+  segment           String?
+  city              String?
+  instagram         String?
+  site              String?
+  color             String?
   // SOCIAL_MEDIA | TRAFEGO | GMN | LANDING_PAGE | CQC | SOFIA | AGENTE_META | POSICIONAMENTO | CAPTACAO
-  services       String[]      @default([])
-  ownerId        String?
-  owner          TeamMember?   @relation("ClientOwner", fields: [ownerId], references: [id])
-  driveFolderUrl String?
-  whatsappGroup  String?
+  services          String[]          @default([])
+  ownerId           String?
+  owner             TeamMember?       @relation("ClientOwner", fields: [ownerId], references: [id])
+  driveFolderUrl    String?
+  whatsappGroup     String?
   // Ferramentas/integrações do cliente: { windsor: [{connector, account}], gmb, ga4, crm, sofia... }
-  tools          Json?
-  notes          String?
-  startedAt      DateTime?
-  events         ClientEvent[]
-  goals          ClientGoal[]
-  tasks          Task[]
-  adAccounts     AdAccount[]
-  metrics        Metric[]
-  contracts      Contract[]
-  invoices       Invoice[]
-  transactions   Transaction[]
-  leads          Lead[]
+  tools             Json?
+  notes             String?
+  startedAt         DateTime?
+  audience          String?
+  toneOfVoice       String?
+  editorialLines    String[]          @default([])
+  procedures        String[]          @default([])
+  referenceProfiles Json?
+  promptBase        String?
+  scriptsPerMonth   Int               @default(8)
+  postsPerWeek      Int               @default(3)
+  scriptDeadlineDay Int               @default(25)
+  checkinWeekday    Int               @default(1)
+  onboardingCallAt  DateTime?
+  kickoffAt         DateTime?
+  plan15            Json?
+  onboardingRecord  Json?
+  periods           EditorialPeriod[]
+  scripts           Script[]
+  checkins          ClientCheckin[]
+  events            ClientEvent[]
+  goals             ClientGoal[]
+  tasks             Task[]
+  adAccounts        AdAccount[]
+  metrics           Metric[]
+  contracts         Contract[]
+  invoices          Invoice[]
+  transactions      Transaction[]
+  leads             Lead[]
 }
 
 model Campaign {
@@ -202,6 +219,7 @@ model TeamMember {
   goals               MemberGoal[]
   leads               Lead[]
   transactions        Transaction[]
+  scripts             Script[]
 }
 
 // Função do Manual de Processos -> pessoa responsável (troca aqui, troca em tudo)
@@ -284,6 +302,8 @@ model Task {
   order          Int           @default(0)
   links          Json?
   contentItemId  String?
+  scriptId       String?
+  script         Script?       @relation(fields: [scriptId], references: [id], onDelete: SetNull)
   // MANUAL | ONBOARDING | RECORRENTE | ASANA | APROVACAO | COMERCIAL
   source         String        @default("MANUAL")
   recurKey       String?       @unique
@@ -296,6 +316,7 @@ model Task {
   @@index([assigneeId, status])
   @@index([clientId, status])
   @@index([dueDate])
+  @@index([scriptId])
 }
 
 model TaskComment {
@@ -309,34 +330,47 @@ model TaskComment {
 
 // ===== COMERCIAL =====
 model Lead {
-  id           String         @id @default(cuid())
-  name         String
-  company      String?
-  phone        String?
-  instagram    String?
-  segment      String?
-  city         String?
+  id             String         @id @default(cuid())
+  name           String
+  company        String?
+  phone          String?
+  instagram      String?
+  segment        String?
+  city           String?
   // ANUNCIO_FORMULARIO | ANUNCIO_WHATSAPP | OUTBOUND | INDICACAO | ORGANICO | SITE | RENOVACAO | OUTRO
-  channel      String         @default("OUTRO")
-  campaign     String?
-  offer        String?
+  channel        String         @default("OUTRO")
+  campaign       String?
+  offer          String?
   // NOVO | CONTATO | QUALIFICADO | REUNIAO_AGENDADA | REUNIAO_FEITA | PROPOSTA | GANHO | PERDIDO
-  stage        String         @default("NOVO")
-  value        Decimal?       @db.Decimal(12, 2)
-  lostReason   String?
-  ownerId      String?
-  owner        TeamMember?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  nextActionAt DateTime?
-  meetingAt    DateTime?
-  notes        String?
-  clientId     String?
-  client       Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  asanaGid     String?        @unique
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
-  wonAt        DateTime?
-  lostAt       DateTime?
-  activities   LeadActivity[]
+  stage          String         @default("NOVO")
+  value          Decimal?       @db.Decimal(12, 2)
+  lostReason     String?
+  ownerId        String?
+  owner          TeamMember?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  nextActionAt   DateTime?
+  meetingAt      DateTime?
+  notes          String?
+  clientId       String?
+  client         Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  asanaGid       String?        @unique
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  wonAt          DateTime?
+  mql            Boolean?
+  revenueRange   String?
+  decisionMaker  Boolean?
+  painPoint      String?
+  goal           String?
+  urgency        String?
+  icpFit         Boolean?
+  awareness      String?
+  lossType       String?
+  spin           Json?
+  confirmations  Json?
+  showUp         Boolean?
+  contractMonths Int?
+  lostAt         DateTime?
+  activities     LeadActivity[]
 
   @@index([stage])
   @@index([channel, createdAt])
@@ -463,7 +497,154 @@ model Transaction {
   invoice      Invoice?    @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   // true = transferência entre contas (não entra em receita/custo)
   isTransfer   Boolean     @default(false)
+  costClass    String?
+  competence   String?
   createdAt    DateTime    @default(now())
 
   @@index([date])
+}
+
+// =====================================================================
+// ROTEIRIZAÇÃO (substitui o BRJ Operacional)
+// =====================================================================
+
+// Período de conteúdo do cliente no mês (meta de roteiros, prazos e captação)
+model EditorialPeriod {
+  id                 String    @id @default(uuid())
+  clientId           String
+  client             Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  month              String // YYYY-MM
+  title              String?
+  scriptsTarget      Int       @default(8)
+  hasVideo           Boolean   @default(true)
+  hasArt             Boolean   @default(true)
+  scriptDeadline     DateTime? @db.Date
+  productionDeadline DateTime? @db.Date
+  // AGUARDANDO | AGENDADA | CAPTADO | NAO_PRECISA
+  captureStatus      String    @default("AGUARDANDO")
+  captureDate        DateTime? @db.Date
+  okOverride         Boolean   @default(false)
+  briefing           String?
+  calendarOk         Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([clientId, month])
+}
+
+// Roteiro / peça de conteúdo: UMA etapa (stage) do roteiro até a publicação.
+model Script {
+  id             String          @id @default(uuid())
+  clientId       String
+  client         Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  month          String // YYYY-MM do período
+  type           String          @default("VIDEO") // VIDEO | ARTE
+  format         String? // REELS | CARROSSEL | ESTATICO | STORIES
+  editorialLine  String?
+  title          String?
+  content        String?         @db.Text
+  caption        String?         @db.Text
+  referenceUrl   String?
+  driveUrl       String?
+  coverUrl       String?
+  asanaUrl       String?
+  // PRE_ROTEIRO | ROTEIRIZACAO | APROVACAO_ROTEIRO | CAPTACAO | PRODUCAO | REVISAO_INTERNA | APROVACAO_CLIENTE | AJUSTE | CRIAR_CAPA | PRONTO_PROGRAMAR | CONCLUIDO
+  stage          String          @default("ROTEIRIZACAO")
+  stageNote      String?
+  scriptDeadline DateTime?       @db.Date
+  plannedDate    DateTime?       @db.Date
+  postDate       DateTime?       @db.Date
+  postTime       String?
+  ownerId        String?
+  owner          TeamMember?     @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  order          Int             @default(0)
+  completedAt    DateTime?
+  createdBy      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  comments       ScriptComment[]
+  tasks          Task[]
+
+  @@index([clientId, month])
+  @@index([plannedDate])
+  @@index([postDate])
+  @@index([stage])
+}
+
+model ScriptComment {
+  id        String   @id @default(cuid())
+  scriptId  String
+  script    Script   @relation(fields: [scriptId], references: [id], onDelete: Cascade)
+  author    String
+  body      String
+  createdAt DateTime @default(now())
+}
+
+// =====================================================================
+// MÉTODO PANT: CS, KPIs comerciais, PantFinance e checklists
+// =====================================================================
+
+// Check-in semanal do CS com o cliente (Processo 2 do CS Pant)
+model ClientCheckin {
+  id               String   @id @default(cuid())
+  clientId         String
+  client           Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  weekOf           DateTime @db.Date // segunda-feira da semana
+  sent             Boolean  @default(false)
+  responded        Boolean  @default(false)
+  numbersShared    Boolean  @default(false)
+  done             String?
+  working          String?
+  notWorking       String?
+  nextFocus        String?
+  risk             String?
+  valueScore       Int? // percepção de valor 0-10
+  expectationScore Int? // alinhamento de expectativa 0-10
+  churnSignals     String[] @default([])
+  classification   String? // VERDE | AMARELO | VERMELHO
+  action           String?
+  createdBy        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([clientId, weekOf])
+}
+
+// Planilha de KPIs diária (regra Pant: preenchida todo santo dia)
+model DailyKpi {
+  id         String   @id @default(cuid())
+  date       DateTime @db.Date
+  channel    String // ANUNCIO | SOCIAL_SELLING | OUTBOUND | WEBINAR | INDICACAO
+  spend      Float?
+  leads      Int?
+  mqls       Int?
+  approaches Int?
+  replies    Int?
+  connected  Int?
+  scheduled  Int?
+  held       Int?
+  sales      Int?
+  notes      String?
+  createdBy  String?
+  updatedAt  DateTime @updatedAt
+
+  @@unique([date, channel])
+}
+
+// Contas a pagar (painel de caixa 30/60/90 da PantFinance)
+model Payable {
+  id          String    @id @default(cuid())
+  description String
+  category    String
+  costClass   String    @default("ESSENCIAL")
+  amount      Decimal   @db.Decimal(12, 2)
+  dueDate     DateTime  @db.Date
+  status      String    @default("ABERTO") // ABERTO | PAGO
+  paidAt      DateTime?
+  recurring   Boolean   @default(false)
+  accountId   String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, dueDate])
 }

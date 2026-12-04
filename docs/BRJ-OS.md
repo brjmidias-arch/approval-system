@@ -10,12 +10,14 @@ Construído dentro do Sistema de Aprovação (mesmo app, mesmo banco). Tudo que 
 | `/painel` | Visão do dia: clientes em atenção, carga da equipe, atrasadas, comercial e financeiro do mês, saldo PIX |
 | `/orbita` | Sistema solar 3D dos clientes (WebGL): BRJ no centro, cada cliente é um planeta (tamanho = mensalidade, halo = saúde, luas = serviços, anel = onboarding), câmera livre, clique abre o cliente; cai para a versão 2D se o navegador não tiver WebGL |
 | `/clientes` · `/clientes/novo` · `/clientes/[id]` | Ficha do cliente: visão geral, **linha do tempo** (passado + próximos 30 dias), tarefas, resultados (Meta Ads, CQC, Windsor, metas), financeiro, configurações. Cliente novo gera onboarding automático |
+| `/roteirizacao` · `/roteirizacao/[cliente]` | Novo BRJ Operacional: períodos do mês (meta, prazo, captação, vídeo/arte), produção em kanban por etapa, calendário de todos os clientes, semanas (regra da quinta), lista com edição em massa, relatório (próximos 30 dias, atrasados, sem previsão, mensagem de cobrança). Editor de roteiro com layout padrão, prompt para o Claude, envio para a esteira, comentários e aprovação |
+| `/cs` | Sucesso do cliente (Pant): carteira por cor com as 7 dimensões do health score, check-ins da semana por dia fixo, onboarding e kickoff (plano de 15 dias), renovações em 45 dias, expansão e rotinas |
 | `/esteira` | Esteira de produção (substitui o Asana): quadro, lista e por pessoa, subtarefas, comentários, links, timer, prioridade |
 | `/equipe` | Carga dos próximos 7 dias x capacidade, atrasadas, metas por tipo, entregas do mês por semana |
-| `/comercial` | Funil, canais de aquisição, CAC/CPL (conta de anúncio da BRJ), pipeline arrastável, renovações |
+| `/comercial` | Funil, canais, CAC/CPL, KPIs diários e referências Pant, rituais, perdas por tipo, pipeline Pant (Entrada → Fechado/Perdido) com qualificação, pré-call, confirmações anti no-show e SPIN pós-call |
 | `/anuncios` | Todas as contas de Meta Ads, CQC (eventos do conjunto de dados), saldo PIX, vínculos conta → cliente |
-| `/financeiro` | MRR, margem (faixas 30/35/50%), reserva (meta 3 meses de custo), cobranças automáticas, lançamentos, contratos |
-| `/processos` | Manual de Processos (24 processos, 161 etapas) — fonte das tarefas de onboarding e recorrentes |
+| `/financeiro` | MRR, margem, cobranças, lançamentos com classe de custo, contratos + PantFinance: indicadores (MRR novo, churn, ARR, TCV, CAC, LTV, payback, ponto de equilíbrio, EBITDA), competência x caixa, caixa 30/60/90, contas a pagar, reserva em fases 1/2/3 e BPO semanal |
+| `/processos` | Manual de Processos (24 da BRJ + 6 da Pant: CS01 a CS04, COM01, FIN01) e aba Arsenal Pant com checklist de implantação |
 | `/config` | Equipe, logins individuais (Admin x Equipe), função → pessoa, metas, integrações e histórico de atualizações |
 
 Permissões: login **Admin** vê tudo; login **Equipe** não vê Financeiro, Configurações nem valores de contrato.
@@ -48,6 +50,8 @@ OS_TELEGRAM_CHAT_ID=    # opcional: chat do Bruno no @brjads_bot para o resumo d
    node scripts/brj-os/migrate.mjs
    node scripts/brj-os/seed.mjs              # equipe, funções, metas, contas, contas de anúncio, códigos dos clientes
    node scripts/brj-os/import-roteirizacao.mjs   # segmento/cidade/Instagram vindos do BRJ Operacional
+   node scripts/brj-os/import-roteirizacao-full.mjs --dry   # simulação da migração completa do BRJ Operacional
+   node scripts/brj-os/import-roteirizacao-full.mjs         # períodos, roteiros (mesmo id), comentários, tarefas
    ASANA_TOKEN=... node scripts/brj-os/import-asana.mjs           # simulação
    ASANA_TOKEN=... node scripts/brj-os/import-asana.mjs --gravar  # importa tarefas e leads
    ```
@@ -63,14 +67,19 @@ OS_TELEGRAM_CHAT_ID=    # opcional: chat do Bruno no @brjads_bot para o resumo d
 
 - **BRJ Financeiro** (`brj-financeiro.vercel.app`) e **Fila de Edição** (`fila-edicao.vercel.app`): repositórios não estão no GitHub
   `brjmidias-arch`. Com acesso ao código/banco deles, escrever `scripts/brj-os/import-financeiro.mjs` (contratos, cobranças, lançamentos).
-- **Editor de roteiros do BRJ Operacional**: continua no app atual nesta fase (o OS já lê os posts pelo sistema de aprovação).
+- **BRJ Operacional**: migrado para `/roteirizacao`. Rodar `import-roteirizacao-full.mjs` uma vez e, depois de conferir, parar de usar
+  brj-roteirizacao.vercel.app. O Sistema de Aprovação passa a ler e gravar os roteiros no banco do OS (mesmos ids).
 
 ## Regras de negócio implementadas
 
 - Entrega conta para quem era o responsável na hora de concluir (mesmo se o card mudar de dono depois).
 - Tarefa-mãe conclui sozinha quando todas as subtarefas terminam; onboarding concluído → cliente vira Ativo + marco na linha do tempo.
-- Saúde do cliente (100 = ok): atrasadas, semana seguinte sem post (regra da quinta), anúncios parados, custo por resultado subindo,
-  meta de CPL estourada, cobrança atrasada, contrato vencendo em 60 dias, excesso de ajustes do cliente.
+- Health score Pant: Engajamento, Adoção, Resultado, Percepção de valor, Alinhamento de expectativa, Risco financeiro + Entrega BRJ (0 a 10).
+  Média × 10 → Verde ≥ 70, Amarelo 50 a 69, Vermelho < 50. 1 sinal de churn = no mínimo amarelo; 2 ou 1 grave = vermelho.
+  Vermelho gera tarefa de intervenção (CS03) com prazo de 48h no sync.
+- Roteirização: uma etapa só por roteiro; concluído não muda data (previsão = data de postagem); distribuição sem domingo,
+  sem dias seguidos e alternando feed e reels; enviar para produção cria as tarefas na esteira e a esteira avança o roteiro.
 - Recorrentes (idempotentes): roteirização até dia 15, aprovação até dia 20, estratégia trimestral, GMN mensal até dia 7,
-  relatório de tráfego às sextas, análise semanal às segundas, renovação 60 dias antes do fim, fechamento financeiro até dia 5.
+  relatório de tráfego às sextas, check-in semanal no dia fixo do cliente (CS02), revisão mensal da carteira (CS04),
+  BPO financeiro semanal (FIN01), renovação 60 dias antes do fim, fechamento financeiro até dia 5.
 - Sync de anúncios é **somente leitura**: nunca pausa, ativa ou altera campanhas.

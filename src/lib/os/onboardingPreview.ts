@@ -44,11 +44,11 @@ export const EXTRA: Record<string, Processo> = {
 };
 
 // Em que dia (após o contrato) cada processo de implantação começa.
-export const START_OFFSET: Record<string, number> = { P04: 0, P05: 2, P16: 2, P14: 3, P18: 3, CQC: 1, SOFIA: 1, P24: 7 };
+export const START_OFFSET: Record<string, number> = { P04: 0, CS01: 0, P05: 2, P16: 2, P14: 3, P18: 3, CQC: 1, SOFIA: 1, P24: 7 };
 
 /** Processos de implantação para os serviços contratados. */
 export function onboardingProcesses(services: string[]): Processo[] {
-  const ids = ["P04"];
+  const ids = ["P04", "CS01"];
   if (services.includes("POSICIONAMENTO")) ids.push("P05");
   if (services.includes("SOCIAL_MEDIA")) ids.push("P24");
   if (services.includes("GMN")) ids.push("P16");
