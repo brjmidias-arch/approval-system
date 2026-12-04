@@ -6,8 +6,9 @@ import { prisma } from "@/lib/prisma";
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
-if (!ADMIN_USERNAME || !ADMIN_PASSWORD) {
-  throw new Error("ADMIN_USERNAME e ADMIN_PASSWORD devem ser definidos nas variáveis de ambiente");
+// Sem login mestre configurado o sistema ainda sobe (ex.: prévias da Vercel); só o login mestre fica desligado.
+if ((!ADMIN_USERNAME || !ADMIN_PASSWORD) && process.env.NODE_ENV === "production" && process.env.VERCEL_ENV === "production") {
+  console.error("ADMIN_USERNAME e ADMIN_PASSWORD devem ser definidos nas variáveis de ambiente");
 }
 
 export type SessionUser = {
@@ -30,7 +31,7 @@ export const authOptions: NextAuthOptions = {
         if (!credentials?.email || !credentials?.password) return null;
 
         // Login mestre (variáveis de ambiente) = Bruno, acesso total.
-        if (credentials.email === ADMIN_USERNAME && credentials.password === ADMIN_PASSWORD) {
+        if (ADMIN_USERNAME && ADMIN_PASSWORD && credentials.email === ADMIN_USERNAME && credentials.password === ADMIN_PASSWORD) {
           return { id: "1", email: ADMIN_USERNAME, name: "Bruno", role: "ADMIN", teamMemberId: null };
         }
 
